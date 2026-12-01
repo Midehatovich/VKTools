@@ -38,7 +38,7 @@ namespace VKTools.Revit.Commands
                 ScheduleModelData data = ScheduleModel.Collect(doc);
                 Host.Log.Info($"Создать спецификацию «{doc.Title}»: элементов ВК {data.Elements}, систем {data.Systems.Count}, этажей {data.Floors.Count}, "
                     + $"без системы {data.WithoutSystem}, без этажа {data.WithoutFloor}, созданных кнопкой {data.Own.Count}.");
-                var window = new CreateScheduleWindow(doc.Title, data);
+                var window = new CreateScheduleWindow(doc.Title, data, PrepareCommand.ParseSkipped(SpecSettingsStore.Read(doc, out _).Get(PrepareCommand.SkipKey)));
                 window.AttachTo(app.MainWindowHandle);
                 if (window.ShowDialog() != true || window.Action == ScheduleAction.None) return Result.Cancelled;
                 if (doc.IsReadOnly)
@@ -179,6 +179,13 @@ namespace VKTools.Revit.Commands
                     }
                     if (excluded.Count > 0) report.Add("Помещение убрано из: " + string.Join("; ", excluded) + ".");
                 }
+
+                // Снятые галки — тот же профиль «не трогать», что в «Подготовить и собрать» (откатывается вместе с группой)
+                SpecProjectSettings stored = SpecSettingsStore.Read(doc, out _);
+                var skippedSteps = new HashSet<ChainStep>(PrepareCommand.ParseSkipped(stored.Get(PrepareCommand.SkipKey)).Where(st => !ScheduleChain.Order.Contains(st)));
+                skippedSteps.UnionWith(ScheduleChain.Order.Where(st => !window.Steps.Contains(st)));
+                string? profileNote = PrepareCommand.SaveProfile(doc, stored, skippedSteps);
+                if (profileNote != null) report.Add(profileNote);
 
                 string? failed = null;
                 try
