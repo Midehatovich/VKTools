@@ -51,6 +51,7 @@ namespace VKTools.Revit.UI
             Document doc = window.Document;
             var timings = new OperationTimings { Trace = line => Host.Log.Info("  этап " + line) };
             string title = options.Module.Title();
+            TransactionGroup? outer = null;
             try
             {
                 if (!doc.IsValidObject)
@@ -107,25 +108,22 @@ namespace VKTools.Revit.UI
                 }
 
                 SpecRunMode mode = _request == SpecRequest.Apply ? SpecRunMode.Apply : SpecRunMode.Trial;
-                // Настройку переключили на «VK_Сокращение системы» в окне, а в проекте его ещё нет: при записи плагин добавляет его сам
-                // (отдельной операцией); пробный прогон модель не меняет — там запись в него покажется как «параметра нет».
+                // Своих параметров (VK_Сокращение системы, Р_Зона …) ещё нет в проекте: плагин добавляет их в общей группе с записью.
+                // Пробный прогон откатывает группу целиком — запись в новые параметры проверяется, модель не меняется; запись, которая
+                // не прошла, тоже откатывает параметры («модель не изменена» — правда); прошедшая — одна строка в журнале отмены.
                 if ((Core.Config.ParamProfile.IsOwn || options.Module == SpecModule.Positions || (options.Module == SpecModule.SystemFloor && options.SystemFloor.NeedsVkParameters))
                     && VkParameters.NeedsSetup(doc, out _))
                 {
-                    if (mode == SpecRunMode.Trial)
+                    outer = new TransactionGroup(doc, SpecExecutor.OperationName(new[] { options.Module }));
+                    outer.Start();
+                    string? refused = VkParameters.Ensure(doc, app.Application, out string? note);
+                    if (refused != null)
                     {
-                        Host.Log.Info($"{title}: своих параметров VK Tools нет в проекте — пробный прогон без них, добавятся при «Применить».");
+                        outer.RollBack();
+                        window.ShowMessage($"Свои параметры VK Tools не добавлены: {refused}. Модель не изменялась.");
+                        return;
                     }
-                    else
-                    {
-                        string? refused = VkParameters.Ensure(doc, app.Application, out string? note);
-                        if (refused != null)
-                        {
-                            window.ShowMessage($"Свои параметры VK Tools не добавлены: {refused}. Модель не изменялась.");
-                            return;
-                        }
-                        if (note != null) Host.Log.Info(title + ": " + note + ".");
-                    }
+                    if (note != null) Host.Log.Info(title + ": " + note + (mode == SpecRunMode.Trial ? " (пробный прогон — откатится)." : "."));
                 }
                 ParamPlan plan;
                 ParamPlan? after = null;
@@ -153,6 +151,11 @@ namespace VKTools.Revit.UI
                     }
                     Func<Document, string?>? save = saveSettings ? d => SpecSettingsStore.Store(d, toStore, defaults) : (Func<Document, string?>?)null;
                     run = SpecExecutor.Run(doc, plan, mode, progress, timings, Host.Log, save);
+                    if (outer != null)
+                    {
+                        if (run.Committed) outer.Assimilate();
+                        else outer.RollBack();
+                    }
                     if (run.SettingsSaved) used = toStore;
                     if (run.Failed.Any(f => f.Reason.StartsWith(FamilyDiagnostics.SilentFailure, StringComparison.Ordinal)))
                     {
@@ -195,6 +198,10 @@ namespace VKTools.Revit.UI
             {
                 Host.Log.Error($"{title}: ошибка. Время: {timings.Summary()}", ex);
                 window.ShowMessage("Ошибка: " + ex.Message + " Модель не изменена, если запись не была подтверждена сообщением. Подробности в логе.");
+            }
+            finally
+            {
+                if (outer != null && outer.HasStarted() && !outer.HasEnded()) outer.RollBack();
             }
         }
 

@@ -45,7 +45,7 @@ namespace VKTools.Revit.Spec
             var resolved = new Dictionary<long, string>();
             var written = new HashSet<long>();
             var missing = new SortedDictionary<string, int>(StringComparer.CurrentCultureIgnoreCase);
-            int empty = 0;
+            int empty = 0;   // элементы (с вложенными и изоляцией), у которых зона будет пустой
             string label = sf.ZoneText();
 
             void Write(Element e, string value, bool nested)
@@ -67,6 +67,7 @@ namespace VKTools.Revit.Spec
                     _plan.AddIssue(M, Severity.Error, key.Name, $"параметр не текстовый ({ParamAccess.DataTypeLabel(p)})", FamilyLabel(e), id);
                     return;
                 }
+                if (value.Length == 0) empty++;
                 string old = p.AsString() ?? string.Empty;
                 _pending[(id, key.Id)] = ParamValue.OfText(value);
                 if (string.Equals(old.Trim(), value, StringComparison.Ordinal))
@@ -107,8 +108,7 @@ namespace VKTools.Revit.Spec
                 if (e is FamilyInstance fi && fi.SuperComponent != null) continue;
                 string value = ZoneOf(e, source);
                 resolved[e.Id.ToLong()] = value;
-                if (value.Length == 0) empty++;
-                else counts[value] = counts.TryGetValue(value, out int n) ? n + 1 : 1;
+                if (value.Length > 0) counts[value] = counts.TryGetValue(value, out int n) ? n + 1 : 1;
                 WriteTree(e, value, 0);
             }
             foreach (Element ins in insulations)

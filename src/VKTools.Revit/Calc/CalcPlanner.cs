@@ -182,6 +182,7 @@ namespace VKTools.Revit.Calc
                 if (!byName.ContainsKey(vs.Name)) byName[vs.Name] = vs;
             }
             HashSet<string> managed = ManagedNames(plan.Options, rules);
+            string? zoneName = ZoneCopyName(doc);
             foreach (string name in plan.Options.Schedules)
             {
                 if (!byName.TryGetValue(name, out ViewSchedule? vs))
@@ -214,8 +215,22 @@ namespace VKTools.Revit.Calc
                     }
                     scope.CopyNames.Add(fieldName);
                 }
+                if (zoneName != null && !managed.Contains(zoneName) && !scope.CopyNames.Contains(zoneName)) scope.CopyNames.Add(zoneName);
                 plan.Scopes.Add(scope);
             }
+        }
+
+        /// <summary>
+        /// «Р_Зона» копируется с труб в позиции всегда, когда «Система и этаж» её пишет: иначе спецификация с выбором зон
+        /// (фильтр «Р_Зона имеет значение / равно …») не показала бы позиций, посчитанных по спецификациям с другими фильтрами.
+        /// </summary>
+        private static string? ZoneCopyName(Document doc)
+        {
+            VKTools.Core.Spec.SpecProjectSettings settings = VKTools.Revit.Spec.SpecSettingsStore.Read(doc, out _);
+            if (!SystemFloorSettings.IsStored(settings)) return null;
+            SystemFloorSettings? sf = SystemFloorSettings.Parse(settings, new List<ConfigIssue>());
+            if (sf == null || !sf.WritesZone) return null;
+            return CalcParams.ProjectBindings(doc).ContainsKey(ParamProfile.ZoneName) ? ParamProfile.ZoneName : null;
         }
 
         public static HashSet<string> ManagedNames(CalcOptions options, CalcRuleSet rules)
