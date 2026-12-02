@@ -180,7 +180,7 @@ namespace VKTools.Revit.Schedules
 
         public List<string> KnownFloorValues => Floors.Select(f => f.Value).ToList();
 
-        /// <summary>Сколько элементов покажет спецификация (без расчётных позиций Р3).</summary>
+        /// <summary>Сколько элементов покажет спецификация (включая уже созданные расчётные позиции, если проходят фильтры).</summary>
         public int Count(ICollection<string> systems, bool allSystems, ICollection<string> floors, bool allFloors, IReadOnlyList<FilterCondition> rooms,
             IReadOnlyList<FilterCondition>? zones = null) =>
             Pairs.Where(p => (allSystems || systems.Contains(p.Key.System)) && (allFloors || floors.Contains(p.Key.Floor))

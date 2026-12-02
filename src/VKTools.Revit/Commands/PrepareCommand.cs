@@ -190,7 +190,7 @@ namespace VKTools.Revit.Commands
         }
 
         /// <summary>Профиль шагов в модель, если изменился (внутри группы — откатывается вместе с ней). Текст — в отчёт или null.</summary>
-        private static string? SaveProfile(Document doc, SpecProjectSettings stored, ISet<ChainStep> skipped)
+        internal static string? SaveProfile(Document doc, SpecProjectSettings stored, ISet<ChainStep> skipped)
         {
             string? value = skipped.Count == 0 ? null : string.Join(",", ScheduleChain.PrepareOrder.Where(skipped.Contains));
             if (string.Equals(value, stored.Get(SkipKey), StringComparison.Ordinal)) return null;
