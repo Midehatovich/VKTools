@@ -65,6 +65,12 @@ namespace VKTools.Revit.Spec
             // Занятые и устаревшие элементы: по умолчанию не пишем ничего (всё или ничего, 0.17.0)
             string? busy = planner._guard.BusyBlockReason();
             if (busy != null) planner.Block(busy);
+            else if (!planner._guard.Busy.IsEmpty)
+            {
+                BusySummary b = planner._guard.Busy;
+                plan.BusySkipped = $"пропущены занятые/устаревшие элементы: {b.OwnedCount + b.OutdatedCount}"
+                    + (b.OwnedCount > 0 ? $" (заняты: {b.Owners()})" : string.Empty);
+            }
             return plan;
         }
 

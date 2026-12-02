@@ -148,7 +148,8 @@ namespace VKTools.Revit.Schedules
             }
             result.Summary = $"записано значений {run.Written} из {run.Planned} ({setting})"
                 + (run.Failed.Count > 0 ? $", не записалось {run.Failed.Count} (подробности в логе)" : string.Empty)
-                + (run.Overwritten.Count > 0 ? $", переписано другой надстройкой {run.Overwritten.Count}" : string.Empty) + "." + note;
+                + (run.Overwritten.Count > 0 ? $", переписано другой надстройкой {run.Overwritten.Count}" : string.Empty)
+                + (plan.BusySkipped != null ? "; ВНИМАНИЕ: " + plan.BusySkipped : string.Empty) + "." + note;
             foreach (ChangeProblem problem in run.Failed.Take(50)) Host.Log.Warn($"  {title}: не записано — {problem.Reason}");
             return result;
         }
