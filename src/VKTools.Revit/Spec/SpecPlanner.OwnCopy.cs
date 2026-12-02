@@ -149,12 +149,12 @@ namespace VKTools.Revit.Spec
             }
         }
 
-        /// <summary>Р_ уже заполнено: текст непустой, число задано и не 0.</summary>
+        /// <summary>Р_ уже заполнено: текст непустой, число задано (в том числе 0 — «любой 0 намеренно», решение 2026-12-02).</summary>
         private static bool HasOwnValue(Parameter p) => p.StorageType switch
         {
             StorageType.String => !string.IsNullOrWhiteSpace(p.AsString()),
-            StorageType.Double => p.HasValue && Math.Abs(p.AsDouble()) > 1e-9,
-            StorageType.Integer => p.HasValue && p.AsInteger() != 0,
+            StorageType.Double => p.HasValue,
+            StorageType.Integer => p.HasValue,
             _ => p.HasValue,
         };
 
