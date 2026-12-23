@@ -218,6 +218,7 @@ namespace VKTools.Core.Tests
                 new TextTypeInfo("GOST Common", 2.5, 0.88), new TextTypeInfo("GOST type A", 3.5, 1),
             };
             Assert.Equal(3, ScheduleTextStyle.Pick(types, ScheduleTextStyle.BodyMm, ScheduleTextStyle.BodyWidth));
+            Assert.Equal(1, ScheduleTextStyle.Pick(new[] { new TextTypeInfo("GOST Common", 2.5, 1), new TextTypeInfo("GOST Common", 2.5, 0.9) }, 2.5, 0.88));
             Assert.Equal(4, ScheduleTextStyle.Pick(types, ScheduleTextStyle.HeaderMm, null));
             Assert.Equal(-1, ScheduleTextStyle.Pick(types.Take(1).ToList(), 2.5, null));
         }

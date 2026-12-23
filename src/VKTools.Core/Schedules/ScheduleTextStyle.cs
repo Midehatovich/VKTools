@@ -31,6 +31,11 @@ namespace VKTools.Core.Schedules
         public const double BodyWidth = 0.88;
         public const double HeaderMm = 3.5;
 
+        /// <summary>В проектах тот же стиль бывает с шириной 0,9 («ADSK_Спецификация_Строки» Пушкарева): второй такой тип не нужен.</summary>
+        public const double WidthTolerance = 0.03;
+
+        public static bool SameWidth(double widthFactor, double? wanted) => wanted == null || Math.Abs(widthFactor - wanted.Value) <= WidthTolerance;
+
         /// <summary>
         /// Лучший тип нужного размера: GOST Common с нужной шириной → GOST Common → другой чертёжный шрифт. -1 — подходящего нет.
         /// </summary>
@@ -47,7 +52,7 @@ namespace VKTools.Core.Schedules
                     : t.Font.IndexOf("ISOCPEUR", StringComparison.OrdinalIgnoreCase) >= 0 ? 1 : 0;
                 if (score == 0) continue;
                 score *= 2;
-                if (widthFactor == null || Math.Abs(t.WidthFactor - widthFactor.Value) < 0.005) score++;
+                if (SameWidth(t.WidthFactor, widthFactor)) score++;
                 if (score <= bestScore) continue;
                 best = i;
                 bestScore = score;

@@ -416,7 +416,7 @@ namespace VKTools.Revit.Schedules
                 (t.get_Parameter(BuiltInParameter.TEXT_SIZE)?.AsDouble() ?? 0) * MmPerFoot,
                 t.get_Parameter(BuiltInParameter.TEXT_WIDTH_SCALE)?.AsDouble() ?? 1)).ToList();
             int index = ScheduleTextStyle.Pick(infos, sizeMm, widthFactor);
-            bool exact = index >= 0 && (widthFactor == null || Math.Abs(infos[index].WidthFactor - widthFactor.Value) < 0.005);
+            bool exact = index >= 0 && ScheduleTextStyle.SameWidth(infos[index].WidthFactor, widthFactor);
             if (exact) return types[index];
             TextNoteType? found = index >= 0 ? types[index] : null;
             bool installed = System.Windows.Media.Fonts.SystemFontFamilies.Any(f => string.Equals(f.Source, ScheduleTextStyle.FontName, StringComparison.OrdinalIgnoreCase));
