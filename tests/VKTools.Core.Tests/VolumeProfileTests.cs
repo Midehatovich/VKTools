@@ -72,6 +72,35 @@ namespace VKTools.Core.Tests
             Assert.Equal("ВК1", PositionSettings.Match(PositionSettings.ParseRules(on, new List<ConfigIssue>()), "Насосная")!.Volume);
         }
 
+        [Fact]
+        public void Деталь_со_своим_номером_не_уходит_под_родителя()
+        {
+            // Пушкарев: крепёж адаптера — 82.1, направляющая отвода — своя позиция; у направляющей два родителя, строка не делится
+            var ps = new PositionSettings { OwnNumberDetails = "Направляющая; Хомут червячный*" };
+            Assert.True(ps.HasOwnNumber("Направляющая 45° 25"));
+            Assert.True(ps.HasOwnNumber("Хомут червячный DN50"));
+            Assert.False(ps.HasOwnNumber("Шпилька М16"));
+            Assert.False(new PositionSettings().HasOwnNumber("Шпилька М16"));
+            var rows = new[]
+            {
+                new PositionRow(new long[] { 1 }, ""), new PositionRow(new long[] { 2 }, ""),
+                new PositionRow(new long[] { 3, 4 }, "") { OwnNumber = true }, new PositionRow(new long[] { 5 }, ""),
+            };
+            List<PositionUnit> units = PositionNumbering.Layout(rows, id => id == 3 ? 0 : id == 4 || id == 5 ? 1 : (int?)null, true);
+            Assert.Equal(new[] { "1", "2", "2.1", "3" }, units.Select(u => u.Number));
+            Assert.Equal(new long[] { 3, 4 }, units[3].Ids);
+            var settings = new SpecProjectSettings();
+            ps.StoreTo(settings, false);
+            Assert.Equal(ps.OwnNumberDetails, PositionSettings.Parse(settings, new List<ConfigIssue>())!.OwnNumberDetails);
+        }
+
+        [Fact]
+        public void Числа_внутри_наименования_сортируются_как_в_Revit()
+        {
+            string[] sorted = { "2", "10", "Отвод 45° DN50", "Отвод 45° DN100", "Отвод 90° DN50", "Труба ø40x3,5", "Труба ø100x3,5" };
+            Assert.Equal(sorted, sorted.Reverse().OrderBy(s => s, ScheduleAudit.Natural));
+        }
+
         private static AuditSchedule Audit(string name, string volume, params string[] positions)
         {
             var s = new AuditSchedule(name.GetHashCode(), name, new[] { new AuditField("Поз.", AuditRole.Position), new AuditField("Имя", AuditRole.Name) { Sort = true } }) { Volume = volume };

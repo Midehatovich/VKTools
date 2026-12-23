@@ -90,7 +90,7 @@ namespace VKTools.Revit.Spec
                 }
                 if (SharedWithNumbered(vs.Name, numberedSets, skip: ps.OnlySchedules != null)) continue;
                 int previous = rule.Volume.Length > 0 && volumes.TryGetValue(rule.Volume, out int v) ? v : 0;
-                if (!(NumberSchedule(vs, posKey, ps.SubNumbers, report, rule.Volume, previous) is int last)) continue;
+                if (!(NumberSchedule(vs, posKey, ps, report, rule.Volume, previous) is int last)) continue;
                 numbered++;
                 if (rule.Volume.Length > 0) volumes[rule.Volume] = last;
             }
@@ -156,9 +156,10 @@ namespace VKTools.Revit.Spec
         /// <param name="volume">Том сквозной нумерации; пусто — свои номера с 1.</param>
         /// <param name="previous">Последний номер предыдущей спецификации тома.</param>
         /// <returns>Последний выданный номер; null — спецификация не пронумерована (причина в отчёте).</returns>
-        private int? NumberSchedule(ViewSchedule vs, ParamKey posKey, bool subNumbers, CheckReport report, string volume, int previous)
+        private int? NumberSchedule(ViewSchedule vs, ParamKey posKey, PositionSettings ps, CheckReport report, string volume, int previous)
         {
             const SpecModule M = SpecModule.Positions;
+            bool subNumbers = ps.SubNumbers;
             string title = $"«{vs.Name}»";
             AuditSchedule audit = ScheduleAuditRunner.ReadSchedule(_doc, vs, report);
             int posField = ScheduleAudit.FieldOf(audit, AuditRole.Position);
@@ -207,6 +208,7 @@ namespace VKTools.Revit.Spec
                         Group = string.Join("\u001f", headerFields.Select(i => ScheduleAudit.ValueOf(g[0], i))),
                     };
                     string name = nameField >= 0 ? PositionNumbering.Common(g.Select(e => ScheduleAudit.ValueOf(e, nameField))) : string.Empty;
+                    row.OwnNumber = ps.HasOwnNumber(name);
                     if (ScheduleAudit.IsExcludedName(name)) row.Skip = true;
                     else if (nameField >= 0 && name.Length == 0)
                     {
@@ -399,10 +401,13 @@ namespace VKTools.Revit.Spec
             var order = new List<int>();
             try
             {
-                using (var t = new Transaction(_doc, "VK Tools: порядок строк (откат)"))
+                // Внутри чужой транзакции (запуск из скрипта) — вложенная: откатывается так же
+                bool nested = _doc.IsModifiable;
+                using (var t = nested ? null : new Transaction(_doc, "VK Tools: порядок строк (откат)"))
+                using (var st = nested ? new SubTransaction(_doc) : null)
                 {
-                    if (_doc.IsModifiable) return null;
-                    t.Start();
+                    t?.Start();
+                    st?.Start();
                     try
                     {
                         // Ключ позиции вне сортировки, снятый ключ на месте — таблица как без VK Tools
@@ -428,7 +433,8 @@ namespace VKTools.Revit.Spec
                     }
                     finally
                     {
-                        t.RollBack();
+                        t?.RollBack();
+                        st?.RollBack();
                     }
                 }
             }

@@ -354,6 +354,7 @@ namespace VKTools.Revit.UI
     {
         private readonly RadioButton _sub;
         private readonly RadioButton _flat;
+        private readonly TextBox _own;
         private readonly ComboBox _param;
         private readonly WrapPanel _schedules;
 
@@ -394,6 +395,18 @@ namespace VKTools.Revit.UI
             modes.Children.Add(_sub);
             modes.Children.Add(_flat);
             Top.Children.Add(modes);
+            var ownRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
+            ownRow.Children.Add(new TextBlock { Text = "Со своим номером", Width = 110, VerticalAlignment = VerticalAlignment.Center });
+            _own = new TextBox
+            {
+                Width = 360,
+                VerticalContentAlignment = VerticalAlignment.Center,
+                ToolTip = "Для режима «через точку»: вложенные детали, которым подномер не нужен, — части наименования или маски через «;», "
+                    + "например «Направляющая; Хомут червячный». Остальные (начинка шкафа, крепёж фланцев) остаются под родителем.",
+            };
+            _own.TextChanged += (s, e) => RaiseChanged();
+            ownRow.Children.Add(_own);
+            Top.Children.Add(ownRow);
             var pick = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
             var pickLabel = new TextBlock { Text = "Нумеровать", Width = 110, VerticalAlignment = VerticalAlignment.Top };
             DockPanel.SetDock(pickLabel, Dock.Left);
@@ -449,6 +462,7 @@ namespace VKTools.Revit.UI
         {
             _sub.IsChecked = options.Positions.SubNumbers;
             _flat.IsChecked = !options.Positions.SubNumbers;
+            _own.Text = options.Positions.OwnNumberDetails;
         }
 
         protected override void Parse(string text, List<ConfigIssue> issues) => PositionSettings.ParseRules(text, issues);
@@ -457,6 +471,7 @@ namespace VKTools.Revit.UI
         {
             PositionSettings ps = options.Positions.Clone();
             ps.SubNumbers = _sub.IsChecked == true;
+            ps.OwnNumberDetails = _own.Text.Trim();
             ps.PosParam = SelectedParam;
             ps.Rules = Table.Text();
             options.Positions = ps;

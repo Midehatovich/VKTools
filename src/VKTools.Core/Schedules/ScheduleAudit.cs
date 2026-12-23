@@ -831,17 +831,47 @@ namespace VKTools.Core.Schedules
 
         private static string Shorten(string text, int max) => text.Length <= max ? text : text.Substring(0, max - 1) + "…";
 
-        /// <summary>«2» &lt; «10», «38.1» &lt; «38.7».</summary>
+        /// <summary>
+        /// Как сортирует Revit: числа внутри текста сравниваются числами — «2» &lt; «10», «отвод DN50» &lt; «отвод DN100»
+        /// (проверка на Пушкареве 2026-12-23: посимвольное сравнение ставило DN100 раньше DN50).
+        /// </summary>
         private sealed class NaturalOrder : IComparer<string>
         {
             public static readonly NaturalOrder Instance = new NaturalOrder();
 
             public int Compare(string? x, string? y)
             {
-                int? a = LeadingInt(x ?? string.Empty);
-                int? b = LeadingInt(y ?? string.Empty);
-                if (a.HasValue && b.HasValue && a.Value != b.Value) return a.Value.CompareTo(b.Value);
-                return string.CompareOrdinal(x, y);
+                string a = x ?? string.Empty;
+                string b = y ?? string.Empty;
+                int i = 0;
+                int j = 0;
+                while (i < a.Length && j < b.Length)
+                {
+                    if (IsDigit(a[i]) && IsDigit(b[j]))
+                    {
+                        string p = Digits(a, ref i);
+                        string q = Digits(b, ref j);
+                        // Без ведущих нулей длиннее — больше: так не бывает переполнения на артикулах
+                        int c = p.Length != q.Length ? p.Length.CompareTo(q.Length) : string.CompareOrdinal(p, q);
+                        if (c != 0) return c;
+                        continue;
+                    }
+                    int d = char.ToUpperInvariant(a[i]).CompareTo(char.ToUpperInvariant(b[j]));
+                    if (d != 0) return d;
+                    i++;
+                    j++;
+                }
+                int rest = (a.Length - i).CompareTo(b.Length - j);
+                return rest != 0 ? rest : string.CompareOrdinal(a, b);
+            }
+
+            private static bool IsDigit(char c) => c >= '0' && c <= '9';
+
+            private static string Digits(string text, ref int i)
+            {
+                int start = i;
+                while (i < text.Length && IsDigit(text[i])) i++;
+                return text.Substring(start, i - start).TrimStart('0');
             }
         }
     }

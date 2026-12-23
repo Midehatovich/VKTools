@@ -58,6 +58,7 @@ namespace VKTools.Core.Spec
         private const string FlagsKey = "pos.flags";
         private const string ParamKeyName = "pos.param";
         private const string RulesKey = "pos.rules";
+        private const string OwnNumberKey = "pos.ownNumber";
 
         /// <summary>Параметр позиции. Спецификация, графа «Позиция» которой показывает другой параметр, не нумеруется (замечание).</summary>
         public ParamKey? PosParam { get; set; }
@@ -68,6 +69,14 @@ namespace VKTools.Core.Spec
         /// </summary>
         public bool SubNumbers { get; set; } = true;
 
+        /// <summary>
+        /// Вложенные детали, которые и «через точку» идут обычной строкой со своим номером: маски наименования через «;».
+        /// Выпуск Пушкарева: подномера у комплекта крана и крепежа адаптеров, а направляющие и червячные хомуты — свои позиции.
+        /// </summary>
+        public string OwnNumberDetails { get; set; } = string.Empty;
+
+        public bool HasOwnNumber(string name) => OwnNumberDetails.Split(';').Select(m => m.Trim()).Any(m => m.Length > 0 && MaskText.Matches(m, name, string.Empty));
+
         public string Rules { get; set; } = DefaultRules;
 
         /// <summary>Только эти спецификации (шаг «Позиции» в «Создать спецификацию» — новая). Не хранится в модели; null — все по таблице.</summary>
@@ -77,16 +86,17 @@ namespace VKTools.Core.Spec
 
         public PositionSettings Clone() => (PositionSettings)MemberwiseClone();
 
-        public string Signature() => $"sub={(SubNumbers ? 1 : 0)}|{PosParam?.Id}|" + InsulationSettings.Normalize(Rules);
+        public string Signature() => $"sub={(SubNumbers ? 1 : 0)}|{PosParam?.Id}|{OwnNumberDetails.Trim()}|" + InsulationSettings.Normalize(Rules);
 
         public void StoreTo(SpecProjectSettings settings, bool isDefault)
         {
             if (isDefault)
             {
-                foreach (string key in new[] { FlagsKey, ParamKeyName, RulesKey }) settings.Set(key, null);
+                foreach (string key in new[] { FlagsKey, ParamKeyName, RulesKey, OwnNumberKey }) settings.Set(key, null);
                 return;
             }
             settings.Set(FlagsKey, $"sub={(SubNumbers ? 1 : 0)}");
+            settings.Set(OwnNumberKey, OwnNumberDetails.Trim().Length == 0 ? null : OwnNumberDetails.Trim());
             settings.Set(ParamKeyName, PosParam == null ? string.Empty : PosParam.Id + ";" + PosParam.Name);
             settings.Set(RulesKey, InsulationSettings.Normalize(Rules) == InsulationSettings.Normalize(DefaultRules) ? null : Rules);
         }
@@ -97,6 +107,7 @@ namespace VKTools.Core.Spec
         {
             PositionSettings result = Default();
             result.SubNumbers = !(settings.Get(FlagsKey) ?? string.Empty).Split(';').Any(p => p.Trim() == "sub=0");
+            result.OwnNumberDetails = settings.Get(OwnNumberKey) ?? string.Empty;
             bool ok = true;
             string? param = settings.Get(ParamKeyName);
             if (param != null) result.PosParam = StoredKey.Parse(param, "настройка проекта: позиции", "параметр позиции", issues, ref ok);
@@ -236,6 +247,9 @@ namespace VKTools.Core.Spec
         /// <summary>Строка не нумеруется («!Не учитывать», без наименования): номер не занимает, но место (ключ) у неё есть.</summary>
         public bool Skip { get; set; }
 
+        /// <summary>Вложенная деталь со своим номером: остаётся там, куда её ставит сортировка, даже «через точку».</summary>
+        public bool OwnNumber { get; set; }
+
         /// <summary>Блок (шапка системы), под которым стоит строка. Деталь получает подномер только от родителя из того же блока.</summary>
         public string Group { get; set; } = string.Empty;
     }
@@ -284,7 +298,7 @@ namespace VKTools.Core.Spec
             {
                 for (int r = 0; r < rows.Count; r++)
                 {
-                    if (rows[r].Skip || rows[r].Ids.Count == 0) continue;
+                    if (rows[r].Skip || rows[r].OwnNumber || rows[r].Ids.Count == 0) continue;
                     var parts = new List<(int, long)>();
                     bool ok = true;
                     foreach (long id in rows[r].Ids)
