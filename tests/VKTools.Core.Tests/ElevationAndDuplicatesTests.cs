@@ -74,6 +74,31 @@ namespace VKTools.Core.Tests
             Assert.Contains(issues, i => i.Message.Contains("отметке"));
         }
 
+        // Санузел 0…3 м над ИТП −3,75…−1,1 м: контуры в плане совпадают, у санузла стена на 14 мм ближе (Пушкарев)
+        private static (IReadOnlyList<IReadOnlyList<(double X, double Y)>> Loops, double ZMin, double ZMax) Room(double x0, double x1, double z0, double z1) =>
+            (new[] { new[] { (x0, 0.0), (x1, 0.0), (x1, 4.0), (x0, 4.0) } }, z0, z1);
+
+        [Theory]
+        [InlineData(-0.014, 0.4, 1)]   // за отделкой на 14 мм — санузел, а не ИТП под ним
+        [InlineData(1.0, 0.4, 1)]
+        [InlineData(-0.2, 0.2, 0)]     // в стене дальше 50 мм — как раньше, ближайшее по высоте
+        [InlineData(1.0, -2.0, 0)]
+        [InlineData(1.0, -0.6, 0)]     // под перекрытием ИТП
+        [InlineData(-9.0, 0.4, -1)]
+        public void Прибор_у_стены_остаётся_в_своём_помещении(double x, double z, int expected)
+        {
+            var rooms = new[] { Room(-5, 5, -3.75, -1.1), Room(0, 5, 0, 3) };
+            Assert.Equal(expected, RoomGeometry.Find(rooms, x, 2, z, 0.05, 1.5, 1.0));
+        }
+
+        [Fact]
+        public void В_тонкой_перегородке_берётся_ближнее_помещение()
+        {
+            var rooms = new[] { Room(0, 2, 0, 3), Room(2.06, 4, 0, 3) };
+            Assert.Equal(0, RoomGeometry.Find(rooms, 2.02, 2, 1, 0.05, 1.5, 1.0));
+            Assert.Equal(1, RoomGeometry.Find(rooms, 2.05, 2, 1, 0.05, 1.5, 1.0));
+        }
+
         private static AuditSchedule Schedule(params AuditElement[] elements)
         {
             var s = new AuditSchedule(1, "ВК1 ниже 0,000", new List<AuditField>

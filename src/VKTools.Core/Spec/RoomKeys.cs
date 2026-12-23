@@ -74,6 +74,58 @@ namespace VKTools.Core.Spec
             return inside;
         }
 
+        /// <summary>Расстояние от точки до ближайшей линии контуров.</summary>
+        public static double Distance(IEnumerable<IReadOnlyList<(double X, double Y)>> loops, double x, double y)
+        {
+            double best = double.MaxValue;
+            foreach (IReadOnlyList<(double X, double Y)> loop in loops)
+            {
+                int n = loop.Count;
+                for (int i = 0, j = n - 1; i < n; j = i++)
+                {
+                    double dx = loop[i].X - loop[j].X;
+                    double dy = loop[i].Y - loop[j].Y;
+                    double length = (dx * dx) + (dy * dy);
+                    double t = length < 1e-12 ? 0 : Math.Max(0, Math.Min(1, (((x - loop[j].X) * dx) + ((y - loop[j].Y) * dy)) / length));
+                    double ex = x - loop[j].X - (t * dx);
+                    double ey = y - loop[j].Y - (t * dy);
+                    best = Math.Min(best, Math.Sqrt((ex * ex) + (ey * ey)));
+                }
+            }
+            return best;
+        }
+
+        /// <summary>
+        /// Помещение точки (0.19.3), индекс или −1. Сначала — внутри контура и высоты; затем — на своей высоте у самой стены, до
+        /// <paramref name="touch"/> от контура (прибор и подводка у стены стоят на 10–20 мм за чистовой отделкой); и только потом — под или над
+        /// помещением. Иначе прибор санузла Пушкарева попадал в ИТП этажом ниже: его зона под перекрытием доходит выше пола санузла.
+        /// </summary>
+        public static int Find(IReadOnlyList<(IReadOnlyList<IReadOnlyList<(double X, double Y)>> Loops, double ZMin, double ZMax)> rooms,
+            double x, double y, double z, double touch, double ceilingZone, double pitZone)
+        {
+            var hits = new List<int>();
+            for (int i = 0; i < rooms.Count; i++)
+            {
+                if (Contains(rooms[i].Loops, x, y)) hits.Add(i);
+            }
+            if (!hits.Any(i => z >= rooms[i].ZMin && z <= rooms[i].ZMax))
+            {
+                int near = -1;
+                double gap = touch;
+                for (int i = 0; i < rooms.Count; i++)
+                {
+                    if (z < rooms[i].ZMin || z > rooms[i].ZMax) continue;
+                    double d = Distance(rooms[i].Loops, x, y);
+                    if (d > gap) continue;
+                    gap = d;
+                    near = i;
+                }
+                if (near >= 0) return near;
+            }
+            int index = PickByHeight(hits.Select(i => (rooms[i].ZMin, rooms[i].ZMax)).ToList(), z, ceilingZone, pitZone);
+            return index < 0 ? -1 : hits[index];
+        }
+
         /// <summary>
         /// Какое помещение по высоте из тех, в чей контур попала точка: внутри объёма — это; выше потолка (до <paramref name="ceilingZone"/>) —
         /// ближайшее снизу (трубы под перекрытием); ниже пола (до <paramref name="pitZone"/>) — ближайшее сверху (приямки). Иначе −1.

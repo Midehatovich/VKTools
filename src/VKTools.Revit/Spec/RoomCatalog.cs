@@ -49,6 +49,9 @@ namespace VKTools.Revit.Spec
         /// <summary>Ниже пола до 1 м — помещение сверху (приямки, трубы в подготовке), футы.</summary>
         private const double PitZone = 1.0 / 0.3048;
 
+        /// <summary>За линией чистовой отделки до 50 мм — ещё это помещение (приборы и подводки у стены), футы.</summary>
+        private const double WallTouch = 0.05 / 0.3048;
+
         public List<RoomShape> Rooms { get; } = new List<RoomShape>();
 
         /// <summary>«модель: 0», «UNI_..._AR_R22: 198» — для отчёта.</summary>
@@ -135,17 +138,17 @@ namespace VKTools.Revit.Spec
         /// <summary>Помещение точки модели ВК или null.</summary>
         public RoomShape? Find(XYZ point)
         {
-            var hits = new List<RoomShape>();
+            var near = new List<RoomShape>();
             foreach (RoomShape r in Rooms)
             {
-                if (point.X < r.MinX || point.X > r.MaxX || point.Y < r.MinY || point.Y > r.MaxY) continue;
+                if (point.X < r.MinX - WallTouch || point.X > r.MaxX + WallTouch || point.Y < r.MinY - WallTouch || point.Y > r.MaxY + WallTouch) continue;
                 if (point.Z < r.ZMin - PitZone || point.Z > r.ZMax + CeilingZone) continue;
-                if (RoomGeometry.Contains(r.Loops, point.X, point.Y)) hits.Add(r);
+                near.Add(r);
             }
-            if (hits.Count == 0) return null;
-            if (hits.Count == 1 && point.Z >= hits[0].ZMin && point.Z <= hits[0].ZMax) return hits[0];
-            int index = RoomGeometry.PickByHeight(hits.Select(h => (h.ZMin, h.ZMax)).ToList(), point.Z, CeilingZone, PitZone);
-            return index < 0 ? null : hits[index];
+            if (near.Count == 0) return null;
+            int index = RoomGeometry.Find(near.Select(r => ((IReadOnlyList<IReadOnlyList<(double X, double Y)>>)r.Loops, r.ZMin, r.ZMax)).ToList(),
+                point.X, point.Y, point.Z, WallTouch, CeilingZone, PitZone);
+            return index < 0 ? null : near[index];
         }
     }
 }
