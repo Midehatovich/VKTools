@@ -13,7 +13,7 @@ using TextBox = System.Windows.Controls.TextBox;
 
 namespace VKTools.Revit.UI
 {
-    /// <summary>Настройки пользователя: папка правил отдела и срок хранения логов.</summary>
+    /// <summary>Настройки пользователя (папка правил отдела, логи) и профиль объекта — настройки открытой модели одним файлом.</summary>
     internal sealed class SettingsWindow : Window
     {
         private readonly UserSettings _settings;
@@ -22,7 +22,8 @@ namespace VKTools.Revit.UI
         private readonly CheckBox _partial;
         private readonly TextBlock _checkResult;
 
-        public SettingsWindow(UserSettings settings)
+        /// <param name="profile">Профиль открытой модели; null — проект не открыт.</param>
+        public SettingsWindow(UserSettings settings, ProfileActions? profile)
         {
             _settings = settings;
             this.ApplyDefaultLook();
@@ -33,6 +34,26 @@ namespace VKTools.Revit.UI
 
             var panel = new StackPanel { Margin = new Thickness(12) };
             Content = panel;
+
+            panel.Children.Add(new TextBlock { Text = "Профиль объекта", FontWeight = FontWeights.SemiBold });
+            panel.Children.Add(new TextBlock
+            {
+                Text = profile == null
+                    ? "Откройте проект: профиль — это настройки VK Tools, которые хранятся в модели."
+                    : $"Все настройки VK Tools модели «{profile.ModelTitle}» одним файлом: таблицы, марки, позиции, комплекты, шаги. "
+                        + "Загрузка заменяет настройки модели целиком; параметры элементов не меняются.",
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = Brushes.DimGray,
+                Margin = new Thickness(0, 2, 0, 4),
+            });
+            var profileRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 12), IsEnabled = profile != null };
+            var saveProfile = new Button { Content = "Сохранить в файл…", Padding = new Thickness(10, 2, 10, 2), Margin = new Thickness(0, 0, 8, 0) };
+            saveProfile.Click += (s, e) => profile?.Save(this);
+            var loadProfile = new Button { Content = "Загрузить из файла…", Padding = new Thickness(10, 2, 10, 2) };
+            loadProfile.Click += (s, e) => profile?.Load(this);
+            profileRow.Children.Add(saveProfile);
+            profileRow.Children.Add(loadProfile);
+            panel.Children.Add(profileRow);
 
             panel.Children.Add(new TextBlock { Text = "Папка правил отдела", FontWeight = FontWeights.SemiBold });
             panel.Children.Add(new TextBlock

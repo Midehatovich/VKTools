@@ -15,7 +15,8 @@ using VKTools.Revit.Schedules;
 namespace VKTools.Revit.Spec
 {
     /// <summary>
-    /// «Позиции» (0.17.1): в каждой оформленной спецификации свои номера с 1 по порядку строк (решение 2026-11-24).
+    /// «Позиции» (0.17.1): в каждой оформленной спецификации свои номера с 1 по порядку строк (решение 2026-11-24)
+    /// или сквозные по тому, если в таблице «том …» (0.18.0, выпуски Пушкарева и Можайского Вала).
     /// Строки собираются как в «Проверить спецификацию» (по полям сортировки), порядок строк берётся из самой таблицы:
     /// в откатываемой транзакции каждой строке пишется метка «§k», Revit перестраивает таблицу, метки читаются сверху вниз.
     /// Не вышло (документ только для чтения, позиция в сортировке) — порядок по полям сортировки (замечание в отчёте).
@@ -72,12 +73,15 @@ namespace VKTools.Revit.Spec
             var numberedSets = issued
                 .Where(v => PositionSettings.Match(rules, v.Name) is PositionRule r && r.Number)
                 .ToDictionary(v => v.Name, v => new HashSet<long>(new FilteredElementCollector(_doc, v.Id).WhereElementIsNotElementType().ToElementIds().Select(id => id.ToLong())), StringComparer.Ordinal);
+            var volumes = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);   // том → последний выданный номер
+            issued = InVolumeOrder(issued, rules);
+            HashSet<string>? only = WithWholeVolumes(ps.OnlySchedules, rules, issued);
             for (int s = 0; s < issued.Count; s++)
             {
                 ViewSchedule vs = issued[s];
                 _progress.Report($"Позиции: «{vs.Name}» ({s + 1} из {issued.Count})", s, issued.Count);
                 _progress.ThrowIfCancelled();
-                if (ps.OnlySchedules != null && !ps.OnlySchedules.Contains(vs.Name, StringComparer.Ordinal)) continue;
+                if (only != null && !only.Contains(vs.Name)) continue;
                 PositionRule? rule = PositionSettings.Match(rules, vs.Name);
                 if (rule == null || !rule.Number)
                 {
@@ -85,10 +89,46 @@ namespace VKTools.Revit.Spec
                     continue;
                 }
                 if (SharedWithNumbered(vs.Name, numberedSets, skip: ps.OnlySchedules != null)) continue;
-                if (NumberSchedule(vs, posKey, ps.SubNumbers, report)) numbered++;
+                int previous = rule.Volume.Length > 0 && volumes.TryGetValue(rule.Volume, out int v) ? v : 0;
+                if (!(NumberSchedule(vs, posKey, ps, report, rule.Volume, previous) is int last)) continue;
+                numbered++;
+                if (rule.Volume.Length > 0) volumes[rule.Volume] = last;
             }
+            if (volumes.Count > 0) _plan.Notes.Add("Сквозная нумерация по тому: " + string.Join("; ", volumes.Select(v => $"«{v.Key}» — 1…{v.Value}")) + ".");
             _plan.Notes.Add($"Позиции: оформленных спецификаций {issued.Count}, нумеруется {numbered}; параметр {posKey.Name}; "
                 + (ps.SubNumbers ? "вложенные через точку — сразу под родителем, «номер.N»" : "вложенные по порядку — где их ставит сортировка") + ".");
+        }
+
+        /// <summary>Спецификации одного тома — подряд в порядке тома, на месте первой из них; остальные — как были.</summary>
+        private static List<ViewSchedule> InVolumeOrder(List<ViewSchedule> issued, List<PositionRule> rules)
+        {
+            var result = new List<ViewSchedule>();
+            var done = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (ViewSchedule vs in issued)
+            {
+                string volume = PositionSettings.Match(rules, vs.Name)?.Volume ?? string.Empty;
+                if (volume.Length == 0)
+                {
+                    result.Add(vs);
+                    continue;
+                }
+                if (!done.Add(volume)) continue;
+                foreach (string name in PositionSettings.VolumeOrder(rules, issued.Select(v => v.Name), volume)) result.Add(issued.First(v => v.Name == name));
+            }
+            return result;
+        }
+
+        /// <summary>Новая спецификация тома («Создать», шаг «Позиции») сдвигает номера соседних — нумеруется весь том.</summary>
+        private static HashSet<string>? WithWholeVolumes(IReadOnlyCollection<string>? only, List<PositionRule> rules, List<ViewSchedule> issued)
+        {
+            if (only == null) return null;
+            var result = new HashSet<string>(only, StringComparer.Ordinal);
+            foreach (string name in only)
+            {
+                string volume = PositionSettings.Match(rules, name)?.Volume ?? string.Empty;
+                if (volume.Length > 0) result.UnionWith(PositionSettings.VolumeOrder(rules, issued.Select(v => v.Name), volume));
+            }
+            return result;
         }
 
         /// <summary>
@@ -113,10 +153,13 @@ namespace VKTools.Revit.Spec
             return skip;
         }
 
-        /// <returns>true — спецификация пронумерована (изменения добавлены в план).</returns>
-        private bool NumberSchedule(ViewSchedule vs, ParamKey posKey, bool subNumbers, CheckReport report)
+        /// <param name="volume">Том сквозной нумерации; пусто — свои номера с 1.</param>
+        /// <param name="previous">Последний номер предыдущей спецификации тома.</param>
+        /// <returns>Последний выданный номер; null — спецификация не пронумерована (причина в отчёте).</returns>
+        private int? NumberSchedule(ViewSchedule vs, ParamKey posKey, PositionSettings ps, CheckReport report, string volume, int previous)
         {
             const SpecModule M = SpecModule.Positions;
+            bool subNumbers = ps.SubNumbers;
             string title = $"«{vs.Name}»";
             AuditSchedule audit = ScheduleAuditRunner.ReadSchedule(_doc, vs, report);
             int posField = ScheduleAudit.FieldOf(audit, AuditRole.Position);
@@ -126,7 +169,7 @@ namespace VKTools.Revit.Spec
                 _plan.AddIssue(M, Severity.Warning, string.Empty, $"{title}: нет графы позиции — не нумеруется", vs.Name)
                     .Action = "Добавьте в спецификацию поле позиции (Р_Позиция или ADSK_Позиция) или поставьте «не трогать» в таблице.";
                 _plan.Preview.Add($"{title}: нет графы позиции");
-                return false;
+                return null;
             }
             ScheduleDefinition definition = vs.Definition;
             ScheduleField field = definition.GetField(posField);
@@ -136,7 +179,7 @@ namespace VKTools.Revit.Spec
                 _plan.AddIssue(M, Severity.Warning, posKey.Name, $"{title}: графа «Позиция» показывает {fieldKey.Name}, а пишется {posKey.Name} — не нумеруется", vs.Name)
                     .Action = "Выберите на вкладке «Настройка» тот же параметр, что в графе спецификации, или замените поле в спецификации.";
                 _plan.Preview.Add($"{title}: графа позиции — {fieldKey.Name}, не {posKey.Name}");
-                return false;
+                return null;
             }
             if (audit.Itemized)
             {
@@ -165,6 +208,7 @@ namespace VKTools.Revit.Spec
                         Group = string.Join("\u001f", headerFields.Select(i => ScheduleAudit.ValueOf(g[0], i))),
                     };
                     string name = nameField >= 0 ? PositionNumbering.Common(g.Select(e => ScheduleAudit.ValueOf(e, nameField))) : string.Empty;
+                    row.OwnNumber = ps.HasOwnNumber(name);
                     if (ScheduleAudit.IsExcludedName(name)) row.Skip = true;
                     else if (nameField >= 0 && name.Length == 0)
                     {
@@ -213,7 +257,7 @@ namespace VKTools.Revit.Spec
                 topCache[id] = result;
                 return result;
             }
-            List<PositionUnit> units = PositionNumbering.Layout(ordered, ParentRowOf, subNumbers);
+            List<PositionUnit> units = PositionNumbering.Layout(ordered, ParentRowOf, subNumbers, previous);
 
             // Ключ позиции: «через точку» — графа нужна (добавится при записи), «по порядку» — значения пишутся, только если графа уже есть
             bool keyInstalled = keyField >= 0 && PositionKeys.IsSorted(definition, keyField);
@@ -234,7 +278,7 @@ namespace VKTools.Revit.Spec
 
             int changed = 0;
             int rowsChanged = 0;
-            int max = 0;
+            int max = previous;
             int guardedBefore = _guarded;
             for (int i = 0; i < units.Count; i++)
             {
@@ -267,9 +311,9 @@ namespace VKTools.Revit.Spec
             }
             int subRows = units.Count(u => u.Parent != null);
             int skipped = units.Count(u => u.Skip);
-            _plan.Preview.Add($"{title}: строк {units.Count}, номера 1…{max}" + (subRows > 0 ? $", деталей под родителем {subRows}" : string.Empty)
+            _plan.Preview.Add($"{title}: строк {units.Count}, номера {(max > previous ? $"{previous + 1}…{max}" : "нет")}" + (volume.Length > 0 ? $" (том «{volume}»)" : string.Empty) + (subRows > 0 ? $", деталей под родителем {subRows}" : string.Empty)
                 + (skipped > 0 ? $", без номера («!», без наименования) {skipped}" : string.Empty) + $"; меняется строк {rowsChanged}, элементов {changed}; {orderNote}{keyNote}.");
-            return true;
+            return max;
         }
 
         /// <summary>Сколько записей «Позиций» не прошло из-за занятости (счётчик на прогон).</summary>
@@ -357,10 +401,13 @@ namespace VKTools.Revit.Spec
             var order = new List<int>();
             try
             {
-                using (var t = new Transaction(_doc, "VK Tools: порядок строк (откат)"))
+                // Внутри чужой транзакции (запуск из скрипта) — вложенная: откатывается так же
+                bool nested = _doc.IsModifiable;
+                using (var t = nested ? null : new Transaction(_doc, "VK Tools: порядок строк (откат)"))
+                using (var st = nested ? new SubTransaction(_doc) : null)
                 {
-                    if (_doc.IsModifiable) return null;
-                    t.Start();
+                    t?.Start();
+                    st?.Start();
                     try
                     {
                         // Ключ позиции вне сортировки, снятый ключ на месте — таблица как без VK Tools
@@ -386,7 +433,8 @@ namespace VKTools.Revit.Spec
                     }
                     finally
                     {
-                        t.RollBack();
+                        t?.RollBack();
+                        st?.RollBack();
                     }
                 }
             }

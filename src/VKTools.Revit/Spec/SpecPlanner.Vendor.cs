@@ -14,6 +14,7 @@ namespace VKTools.Revit.Spec
     /// «Марки и поставщики» (0.15.0): марка, код изделия, завод-изготовитель по первой подходящей строке таблицы (маска наименования или
     /// «Семейство : Тип»). Категории — как у копии ADSK_ → Р_, с вложенными. Служебные позиции _SYS_ не трогаются (их графы — в «Расчётных
     /// позициях»), изоляция — если марку и завод пишет «Изоляция». По умолчанию заполняются только пустые значения.
+    /// 0.18.0: единица и примечание, заполнение оставшихся пустых граф, единое написание единиц и брендов (<see cref="VendorSettings.Decide"/>).
     /// </summary>
     internal sealed partial class SpecPlanner
     {
@@ -73,7 +74,7 @@ namespace VKTools.Revit.Spec
                 Block("не выбран параметр наименования.");
                 return;
             }
-            if (rules.Count == 0)
+            if (rules.Count == 0 && !vd.FillEmpty && !vd.FixUnits && !vd.CleanMakers)
             {
                 _plan.AddIssue(M, Severity.Info, string.Empty, "в таблице нет правил — ничего не пишется", string.Empty)
                     .Action = "Вкладка «Настройка» → «Импорт CSV» (правила объекта по вендор-листу) или добавьте строки вручную.";
@@ -86,6 +87,9 @@ namespace VKTools.Revit.Spec
             // Наименования без правила, у которых пусто хоть одно из трёх — подсказка, какие строки добавить
             var unmatched = new SortedDictionary<string, int>(StringComparer.CurrentCultureIgnoreCase);
             int kept = 0;
+            // Что сделали галки (не правила): графа → сколько, и какие написания заменены
+            var filled = new SortedDictionary<string, int>(StringComparer.CurrentCultureIgnoreCase);
+            var respelled = new SortedDictionary<string, int>(StringComparer.CurrentCultureIgnoreCase);
 
             for (int i = 0; i < elements.Count; i++)
             {
@@ -105,32 +109,34 @@ namespace VKTools.Revit.Spec
                     continue;
                 }
                 bool isIns = e.Category?.Id.ToLong() == insCat;
-                if (isIns && ins.WriteProduct)
-                {
-                    Skip("изоляция — марку и завод пишет «Изоляция»");
-                    continue;
-                }
+                // Марку и завод изоляции пишет «Изоляция»: правила её не трогают, но пустые код и примечание заполняются
+                bool ownProduct = isIns && ins.WriteProduct;
+                if (ownProduct) Skip("марка и завод изоляции (пишет «Изоляция»)");
 
-                VendorRule? rule = VendorSettings.Match(rules, name, familyType);
-                if (rule == null)
+                VendorRule? rule = ownProduct ? null : VendorSettings.Match(rules, name, familyType);
+                if (rule == null && !ownProduct)
                 {
-                    if (VendorSettings.Roles.Any(r => TextOf(e, type, ParamProfile.TargetKey(r)).Length == 0))
+                    if (new[] { ParamRole.Mark, ParamRole.Code, ParamRole.Maker }.Any(r => TextOf(e, type, ParamProfile.TargetKey(r)).Length == 0))
                     {
                         string label = name.Length > 0 ? name : "(без наименования) " + familyType;
                         unmatched[label] = unmatched.TryGetValue(label, out int u) ? u + 1 : 1;
                     }
-                    continue;
                 }
-                byRule[rule] = byRule.TryGetValue(rule, out int r0) ? r0 + 1 : 1;
+                if (rule != null) byRule[rule] = byRule.TryGetValue(rule, out int r0) ? r0 + 1 : 1;
+                if (rule != null && rule.IsException) continue;
 
                 foreach (ParamRole role in VendorSettings.Roles)
                 {
-                    string value = rule.Value(role);
-                    if (value.Length == 0) continue;
+                    if (ownProduct && (role == ParamRole.Mark || role == ParamRole.Maker)) continue;
+                    // Без наименования строка в спецификацию не идёт — графы заполнять рано
+                    if (rule == null && name.Length == 0) continue;
                     ParamKey key = ParamProfile.TargetKey(role);
                     Parameter? target = _access.Find(e, key);
+                    bool byTable = rule != null && rule.Value(role).Length > 0;
                     if (target == null)
                     {
+                        // Без правила замечание нужно, только если графа и в типе пустая, а заполнить её просили
+                        if (!byTable && (vd.EmptyValue(role).Length == 0 || TextOf(e, type, key).Length > 0)) continue;
                         bool typeParam = type != null && _access.Find(type, key) != null;
                         string what = $"{key.Name} · {(typeParam ? "параметр типа (нужен экземпляра)" : "нет у категории «" + (e.Category?.Name ?? "?") + "»")}";
                         missing[what] = missing.TryGetValue(what, out int m) ? m + 1 : 1;
@@ -138,20 +144,16 @@ namespace VKTools.Revit.Spec
                     }
                     if (target.StorageType != StorageType.String)
                     {
+                        if (!byTable) continue;
                         _plan.AddIssue(M, Severity.Error, key.Name, $"параметр не текстовый ({ParamAccess.DataTypeLabel(target)})", subject, e.Id.ToLong());
                         continue;
                     }
                     string current = (target.AsString() ?? string.Empty).Trim();
-                    bool clear = VendorSettings.IsClear(value);
-                    if (clear) value = string.Empty;   // «<пусто>»: очистить всегда (лишний код из семейства), без галки перезаписи
+                    string value = vd.Decide(role, rule, current, out bool left);
+                    if (left) kept++;
                     if (string.Equals(current, value, StringComparison.Ordinal))
                     {
-                        _plan.CountUnchanged(M);
-                        continue;
-                    }
-                    if (current.Length > 0 && !vd.Overwrite && !clear)
-                    {
-                        kept++;
+                        if (byTable && !left) _plan.CountUnchanged(M);
                         continue;
                     }
                     if (target.IsReadOnly)
@@ -160,13 +162,29 @@ namespace VKTools.Revit.Spec
                         continue;
                     }
                     if (Guard(M, e, target, key.Name, subject)) continue;
-                    AddChange(M, e, key, current, ParamValue.OfText(value), $"строка {rule.Line} «{rule.Mask}»", null);
+                    string source;
+                    if (byTable && !left) source = $"строка {rule!.Line} «{rule.Mask}»";
+                    else if (current.Length == 0)
+                    {
+                        source = "пустая графа";
+                        string what = $"{key.Name} = «{value}»";
+                        filled[what] = filled.TryGetValue(what, out int f) ? f + 1 : 1;
+                    }
+                    else
+                    {
+                        source = "единое написание";
+                        string what = $"«{current}» → «{value}»";
+                        respelled[what] = respelled.TryGetValue(what, out int w) ? w + 1 : 1;
+                    }
+                    AddChange(M, e, key, current, ParamValue.OfText(value), source, null);
                 }
             }
 
             int matched = byRule.Values.Sum();
             _plan.Notes.Add($"Марки и поставщики: элементов {elements.Count}, по правилам {matched}; {(vd.Overwrite ? "заполненные перезаписываются" : "пишутся только пустые")}"
                 + (kept > 0 ? $", уже заполнено и оставлено как есть {kept}" : string.Empty) + $"; правил в таблице {rules.Count}.");
+            if (filled.Count > 0) _plan.Notes.Add("Марки и поставщики: заполнены пустые графы — " + string.Join("; ", filled.Select(x => $"{x.Key}: {x.Value}")));
+            if (respelled.Count > 0) _plan.Notes.Add("Марки и поставщики: единое написание — " + string.Join("; ", respelled.OrderByDescending(x => x.Value).Take(40).Select(x => $"{x.Key}: {x.Value}")));
             if (notTouched.Count > 0) _plan.Notes.Add("Марки и поставщики: не трогаются — " + string.Join("; ", notTouched.Select(x => $"{x.Key}: {x.Value}")));
             foreach (KeyValuePair<string, int> m in missing)
             {
@@ -180,6 +198,8 @@ namespace VKTools.Revit.Spec
                 string fills = string.Join(", ", VendorSettings.Roles.Where(r => rule.Value(r).Length > 0).Select(r => VendorSettings.IsClear(rule.Value(r)) ? "очистить " + ParamProfile.TargetKey(r).Name : rule.Value(r)));
                 _plan.Preview.Add($"строка {rule.Line} «{rule.Mask}» → {(fills.Length > 0 ? fills : "не трогать")}: {n} шт.");
             }
+            foreach (KeyValuePair<string, int> x in filled) _plan.Preview.Add($"пустая графа: {x.Key} — {x.Value} шт.");
+            foreach (KeyValuePair<string, int> x in respelled) _plan.Preview.Add($"написание: {x.Key} — {x.Value} шт.");
             if (unmatched.Count > 0)
             {
                 _plan.Preview.Add($"— без правила и с пустой маркой/кодом/заводом ({unmatched.Count} наименований):");

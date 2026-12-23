@@ -229,11 +229,8 @@ namespace VKTools.Revit.Schedules
                 result.Notes.Add("графы пропущены — параметров нет в проекте: " + string.Join(", ", missing)
                     + ". Добавьте их как параметры проекта (Управление → Параметры проекта, ФОП ADSK) и пересоздайте спецификацию");
             }
+            // Высоту строк не задаём: с телом 2,5 мм Revit сам даёт строку как в эталоне, а длинные наименования переносятся без обрезки
             ApplyTextStyle(doc, schedule, result);
-            if (RevitCompat.TrySetBodyRowHeight(schedule, 8 / MmPerFoot))
-            {
-                result.Notes.Add("высота строк на листе — 8 мм");
-            }
         }
 
         /// <summary>
@@ -392,33 +389,47 @@ namespace VKTools.Revit.Schedules
             field.SetStyle(style);
         }
 
-        /// <summary>Шрифт ГОСТ, если в проекте есть такой тип текста 3,5 мм; иначе шрифт Revit по умолчанию и строка в отчёте.</summary>
+        /// <summary>Шрифт по эталону (<see cref="ScheduleTextStyle"/>): тело 2,5 мм, шапка и заголовок 3,5 мм. Нет таких типов текста — создаются.</summary>
         private static void ApplyTextStyle(Document doc, ViewSchedule schedule, ScheduleResult result)
         {
-            TextNoteType? best = null;
-            foreach (TextNoteType type in new FilteredElementCollector(doc).OfClass(typeof(TextNoteType)).Cast<TextNoteType>())
+            TextNoteType? body = TextType(doc, ScheduleTextStyle.BodyMm, ScheduleTextStyle.BodyWidth, result);
+            TextNoteType? header = TextType(doc, ScheduleTextStyle.HeaderMm, null, result);
+            if (body == null || header == null)
             {
-                string font = type.get_Parameter(BuiltInParameter.TEXT_FONT)?.AsString() ?? string.Empty;
-                double size = (type.get_Parameter(BuiltInParameter.TEXT_SIZE)?.AsDouble() ?? 0) * MmPerFoot;
-                bool gost = font.IndexOf("GOST", StringComparison.OrdinalIgnoreCase) >= 0 || font.IndexOf("ISOCPEUR", StringComparison.OrdinalIgnoreCase) >= 0;
-                if (gost && Math.Abs(size - 3.5) < 0.05)
-                {
-                    best = type;
-                    break;
-                }
-            }
-            if (best == null)
-            {
-                result.Notes.Add("типа текста со шрифтом GOST/ISOCPEUR 3,5 мм в проекте нет — шрифт Revit по умолчанию. Назначьте свой в «Свойства → Внешний вид»");
+                result.Notes.Add($"в проекте нет типов текста GOST {ScheduleTextStyle.BodyMm} и {ScheduleTextStyle.HeaderMm} мм, а шрифт «{ScheduleTextStyle.FontName}» в Windows не установлен — "
+                    + "шрифт Revit по умолчанию. Назначьте свой в «Свойства → Внешний вид»");
                 return;
             }
-            if (schedule.IsValidTextTypeId(best.Id))
-            {
-                schedule.BodyTextTypeId = best.Id;
-                schedule.HeaderTextTypeId = best.Id;
-                schedule.TitleTextTypeId = best.Id;
-                result.Notes.Add($"шрифт — тип текста «{best.Name}»");
-            }
+            if (!schedule.IsValidTextTypeId(body.Id) || !schedule.IsValidTextTypeId(header.Id)) return;
+            schedule.BodyTextTypeId = body.Id;
+            schedule.HeaderTextTypeId = header.Id;
+            schedule.TitleTextTypeId = header.Id;
+            result.Notes.Add($"шрифт: строки — «{body.Name}», шапка — «{header.Name}»");
+        }
+
+        /// <summary>Подходящий тип текста проекта или новый «VK Tools_GOST Common …»; null — нет ни типа, ни шрифта в Windows.</summary>
+        private static TextNoteType? TextType(Document doc, double sizeMm, double? widthFactor, ScheduleResult result)
+        {
+            List<TextNoteType> types = new FilteredElementCollector(doc).OfClass(typeof(TextNoteType)).Cast<TextNoteType>().ToList();
+            List<TextTypeInfo> infos = types.Select(t => new TextTypeInfo(
+                t.get_Parameter(BuiltInParameter.TEXT_FONT)?.AsString() ?? string.Empty,
+                (t.get_Parameter(BuiltInParameter.TEXT_SIZE)?.AsDouble() ?? 0) * MmPerFoot,
+                t.get_Parameter(BuiltInParameter.TEXT_WIDTH_SCALE)?.AsDouble() ?? 1)).ToList();
+            int index = ScheduleTextStyle.Pick(infos, sizeMm, widthFactor);
+            bool exact = index >= 0 && ScheduleTextStyle.SameWidth(infos[index].WidthFactor, widthFactor);
+            if (exact) return types[index];
+            TextNoteType? found = index >= 0 ? types[index] : null;
+            bool installed = System.Windows.Media.Fonts.SystemFontFamilies.Any(f => string.Equals(f.Source, ScheduleTextStyle.FontName, StringComparison.OrdinalIgnoreCase));
+            // Шрифта нет — Revit молча подставил бы Arial: лучше тип проекта с другой шириной, чем чужой шрифт
+            if (types.Count == 0 || !installed) return found;
+            string name = $"VK Tools_{ScheduleTextStyle.FontName} {sizeMm} мм" + (widthFactor.HasValue ? $" ({widthFactor.Value})" : string.Empty);
+            if (types.Any(t => t.Name == name)) return types.First(t => t.Name == name);
+            var created = (TextNoteType)(found ?? types[0]).Duplicate(name);
+            created.get_Parameter(BuiltInParameter.TEXT_FONT)?.Set(ScheduleTextStyle.FontName);
+            created.get_Parameter(BuiltInParameter.TEXT_SIZE)?.Set(sizeMm / MmPerFoot);
+            created.get_Parameter(BuiltInParameter.TEXT_WIDTH_SCALE)?.Set(widthFactor ?? 1.0);
+            result.Notes.Add($"создан тип текста «{name}» — такого в проекте не было");
+            return created;
         }
 
         /// <summary>

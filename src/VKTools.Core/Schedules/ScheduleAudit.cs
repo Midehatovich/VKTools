@@ -101,6 +101,9 @@ namespace VKTools.Core.Schedules
 
         /// <summary>Графа позиции сверху вниз, как в таблице Revit (шапки и пустые строки тоже); null — таблица не читалась.</summary>
         public List<string>? TablePositions { get; set; }
+
+        /// <summary>Том сквозной нумерации из настройки «Позиции»; пусто — номера с 1.</summary>
+        public string Volume { get; set; } = string.Empty;
     }
 
     /// <summary>
@@ -176,6 +179,7 @@ namespace VKTools.Core.Schedules
                 CheckUnits(schedule, findings);
                 CheckFamilyText(schedule, findings);
             }
+            CheckVolumes(checkedSchedules, findings);
             CheckTwice(checkedSchedules, findings);
             if (outside != null) CheckOutside(outside, findings);
             int elements = checkedSchedules.SelectMany(s => s.Elements).Select(e => e.Id).Distinct().Count();
@@ -207,7 +211,7 @@ namespace VKTools.Core.Schedules
             };
             Attach(finding, excluded);
             findings.Add(finding);
-            var kept = new AuditSchedule(schedule.Id, schedule.Name, schedule.Fields) { Itemized = schedule.Itemized, TablePositions = schedule.TablePositions };
+            var kept = new AuditSchedule(schedule.Id, schedule.Name, schedule.Fields) { Itemized = schedule.Itemized, TablePositions = schedule.TablePositions, Volume = schedule.Volume };
             kept.Elements.AddRange(schedule.Elements.Where(e => !IsExcludedName(Value(e, nameIdx))));
             return kept;
         }
@@ -563,17 +567,49 @@ namespace VKTools.Core.Schedules
             CheckOrder(schedule, findings);
             if (numbers.Count == 0) return;
             int max = numbers.Max;
-            var missing = Enumerable.Range(1, max).Where(n => !numbers.Contains(n)).ToList();
+            // Сквозная по тому: первый номер спецификации зависит от предыдущей, начало проверяет CheckVolumes
+            bool volume = schedule.Volume.Length > 0;
+            int min = volume ? numbers.Min : 1;
+            var missing = Enumerable.Range(min, max - min + 1).Where(n => !numbers.Contains(n)).ToList();
             if (missing.Count == 0) return;
             findings.Add(new CheckFinding(Numbering, Severity.Warning,
-                $"«{schedule.Name}»: в нумерации 1…{max} нет {missing.Count} номеров")
+                $"«{schedule.Name}»: в нумерации {min}…{max} нет {missing.Count} номеров")
             {
                 Current = "нет: " + Ranges(missing),
-                Expected = "позиции подряд с 1 в каждой спецификации (решение 2026-11-24)",
-                Action = missing.Count > max / 2
-                    ? "Похоже, нумерация сквозная по модели, а не по спецификации. Перенумерацию с 1 сделает кнопка «Позиции»."
+                Expected = volume ? $"позиции подряд, сквозные по тому «{schedule.Volume}»" : "позиции подряд с 1 в каждой спецификации (решение 2026-11-24)",
+                Action = !volume && missing.Count > max / 2
+                    ? "Похоже, нумерация сквозная по модели, а не по спецификации. Перенумерацию с 1 сделает кнопка «Позиции»; если том нумеруется насквозь — задайте в её таблице «том …»."
                     : "Номера заняты элементами, которых в этой спецификации нет, или освободились после правок. Перенумерацию без дыр сделает кнопка «Позиции».",
             });
+        }
+
+        /// <summary>Сквозная нумерация тома: диапазоны спецификаций не должны пересекаться (после правок одной номера «наезжают» на другую).</summary>
+        private static void CheckVolumes(IReadOnlyList<AuditSchedule> schedules, List<CheckFinding> findings)
+        {
+            foreach (IGrouping<string, AuditSchedule> volume in schedules.Where(s => s.Volume.Length > 0).GroupBy(s => s.Volume, StringComparer.OrdinalIgnoreCase))
+            {
+                var ranges = new List<(string Name, int Min, int Max)>();
+                foreach (AuditSchedule s in volume)
+                {
+                    int idx = Index(s, AuditRole.Position);
+                    if (idx < 0) continue;
+                    var numbers = s.Elements.Select(e => LeadingInt(Value(e, idx))).Where(n => n.HasValue).Select(n => n!.Value).ToList();
+                    if (numbers.Count > 0) ranges.Add((s.Name, numbers.Min(), numbers.Max()));
+                }
+                ranges.Sort((a, b) => a.Min.CompareTo(b.Min));
+                for (int i = 1; i < ranges.Count; i++)
+                {
+                    int expected = ranges[i - 1].Max + 1;
+                    if (ranges[i].Min == expected) continue;
+                    findings.Add(new CheckFinding(Numbering, Severity.Warning,
+                        $"том «{volume.Key}»: «{ranges[i].Name}» начинается с {ranges[i].Min}, а «{ranges[i - 1].Name}» заканчивается на {ranges[i - 1].Max}")
+                    {
+                        Current = string.Join("; ", ranges.Select(r => $"«{r.Name}» {r.Min}…{r.Max}")),
+                        Expected = $"продолжение с {expected}",
+                        Action = "После правок одной спецификации перенумеруйте том целиком — кнопка «Позиции».",
+                    });
+                }
+            }
         }
 
         /// <summary>Номера в таблице сверху вниз должны расти: 1, 2, 2.1, 2.2, 3… Иначе после правок порядок строк поменялся.</summary>
@@ -795,17 +831,47 @@ namespace VKTools.Core.Schedules
 
         private static string Shorten(string text, int max) => text.Length <= max ? text : text.Substring(0, max - 1) + "…";
 
-        /// <summary>«2» &lt; «10», «38.1» &lt; «38.7».</summary>
+        /// <summary>
+        /// Как сортирует Revit: числа внутри текста сравниваются числами — «2» &lt; «10», «отвод DN50» &lt; «отвод DN100»
+        /// (проверка на Пушкареве 2026-12-23: посимвольное сравнение ставило DN100 раньше DN50).
+        /// </summary>
         private sealed class NaturalOrder : IComparer<string>
         {
             public static readonly NaturalOrder Instance = new NaturalOrder();
 
             public int Compare(string? x, string? y)
             {
-                int? a = LeadingInt(x ?? string.Empty);
-                int? b = LeadingInt(y ?? string.Empty);
-                if (a.HasValue && b.HasValue && a.Value != b.Value) return a.Value.CompareTo(b.Value);
-                return string.CompareOrdinal(x, y);
+                string a = x ?? string.Empty;
+                string b = y ?? string.Empty;
+                int i = 0;
+                int j = 0;
+                while (i < a.Length && j < b.Length)
+                {
+                    if (IsDigit(a[i]) && IsDigit(b[j]))
+                    {
+                        string p = Digits(a, ref i);
+                        string q = Digits(b, ref j);
+                        // Без ведущих нулей длиннее — больше: так не бывает переполнения на артикулах
+                        int c = p.Length != q.Length ? p.Length.CompareTo(q.Length) : string.CompareOrdinal(p, q);
+                        if (c != 0) return c;
+                        continue;
+                    }
+                    int d = char.ToUpperInvariant(a[i]).CompareTo(char.ToUpperInvariant(b[j]));
+                    if (d != 0) return d;
+                    i++;
+                    j++;
+                }
+                int rest = (a.Length - i).CompareTo(b.Length - j);
+                return rest != 0 ? rest : string.CompareOrdinal(a, b);
+            }
+
+            private static bool IsDigit(char c) => c >= '0' && c <= '9';
+
+            private static string Digits(string text, ref int i)
+            {
+                int start = i;
+                while (i < text.Length && IsDigit(text[i])) i++;
+                return text.Substring(start, i - start).TrimStart('0');
             }
         }
     }

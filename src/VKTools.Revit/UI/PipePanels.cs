@@ -32,7 +32,8 @@ namespace VKTools.Revit.UI
         private readonly TextBox _preview;
         private readonly List<ParamOption> _options = new List<ParamOption>();
 
-        protected PipeTablePanel(string fileName, string documentTitle, string help, IReadOnlyList<string> columns, string previewHeader)
+        protected PipeTablePanel(string fileName, string documentTitle, string help, IReadOnlyList<string> columns, string previewHeader,
+            IReadOnlyList<string>? optionalColumns = null)
         {
             Top = new StackPanel { Margin = new Thickness(0, 4, 0, 6) };
             DockPanel.SetDock(Top, Dock.Top);
@@ -51,7 +52,7 @@ namespace VKTools.Revit.UI
             DockPanel.SetDock(previewBox, Dock.Bottom);
             Children.Add(previewBox);
 
-            Table = new CsvGridPanel(fileName, documentTitle, help, columns, allowColumns: false);
+            Table = new CsvGridPanel(fileName, documentTitle, help, columns, allowColumns: false, optionalColumns);
             Table.Changed += (s, e) => RaiseChanged();
             Children.Add(Table);
         }
@@ -238,13 +239,20 @@ namespace VKTools.Revit.UI
     {
         private readonly CheckBox _overwrite;
         private readonly ComboBox _name;
+        private readonly CheckBox _fill;
+        private readonly CheckBox _units;
+        private readonly CheckBox _brands;
+        private readonly TextBox _emptyMark;
+        private readonly TextBox _emptyCode;
+        private readonly TextBox _emptyMaker;
+        private readonly TextBox _emptyNote;
 
         public VendorPanel(string documentTitle)
             : base("vendor.csv", documentTitle,
                 "Правила: первая подходящая строка сверху. «Маска наименования» — часть наименования элемента или «Семейство : Тип» (с * — маска целиком, "
-                + "например «*SML*», «Хомут соединительный*»). Марка, код, завод — что записать; пустая графа — не трогать. «<пусто>» — очистить графу (даже без галки «Перезаписывать»). Строка без всех трёх — "
-                + "исключение (элемент не трогается). Наименования не меняются. Колонка «Примечание» — для себя.",
-                VendorSettings.Columns, "Правила → сколько элементов; ниже — наименования без правила с пустыми графами (по последнему «Обновить»)")
+                + "например «*SML*», «Хомут соединительный*»). Марка, код, завод, единица, примечание в СО — что записать; пустая графа — не трогать. «<пусто>» — очистить графу (даже без галки «Перезаписывать»). Строка без значений — "
+                + "исключение (элемент не трогается). Наименования не меняются. Колонка «Примечание» — для себя, в спецификацию не идёт.",
+                VendorSettings.Columns, "Правила → сколько элементов; ниже — наименования без правила с пустыми графами (по последнему «Обновить»)", VendorSettings.OptionalColumns)
         {
             var row = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
             row.Children.Add(new TextBlock { Text = "Маску искать в", Width = 110, VerticalAlignment = VerticalAlignment.Center });
@@ -261,6 +269,23 @@ namespace VKTools.Revit.UI
             _overwrite.Click += (s, e) => RaiseChanged();
             row.Children.Add(_overwrite);
             Top.Children.Add(row);
+
+            var fillRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
+            _fill = Box("Заполнять пустые графы:", "После правил таблицы. Пустое поле справа — графу не заполнять. Масса, количество и единица не угадываются. "
+                + "Перед включением просмотрите внизу список «без правила»: заполненная «-» марка больше не видна как пропуск.");
+            fillRow.Children.Add(_fill);
+            _emptyMark = Field(fillRow, "марка", 60);
+            _emptyCode = Field(fillRow, "код", 60);
+            _emptyMaker = Field(fillRow, "завод", 90);
+            _emptyNote = Field(fillRow, "примечание", 110);
+            Top.Children.Add(fillRow);
+            var spellRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
+            _units = Box("Единицы одинаково (м, шт., компл., кг)", "«пог.м», «м.п.», «м.» → «м»; «шт», «Шт.» → «шт.». Меняются и заполненные. Прочие единицы не трогаются.");
+            _brands = Box("Завод — только бренд", "«ООО «Ридан»» → «Ридан», «WILO GmbH, Германия» → «WILO». Меняются и заполненные. Одна страна («Россия») остаётся.");
+            _brands.Margin = new Thickness(16, 0, 0, 0);
+            spellRow.Children.Add(_units);
+            spellRow.Children.Add(_brands);
+            Top.Children.Add(spellRow);
             Top.Children.Add(new TextBlock
             {
                 Text = "Запускайте после «Имён труб»: маска ищется по готовому наименованию. Служебные позиции (_SYS_) не трогаются — их завод задаётся "
@@ -270,13 +295,40 @@ namespace VKTools.Revit.UI
             });
         }
 
+        private CheckBox Box(string text, string tip)
+        {
+            var box = new CheckBox { Content = text, ToolTip = tip, VerticalAlignment = VerticalAlignment.Center };
+            box.Click += (s, e) => RaiseChanged();
+            return box;
+        }
+
+        private TextBox Field(WrapPanel row, string label, double width)
+        {
+            row.Children.Add(new TextBlock { Text = label, Margin = new Thickness(10, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center });
+            var box = new TextBox { Width = width, VerticalContentAlignment = VerticalAlignment.Center };
+            box.TextChanged += (s, e) => RaiseChanged();
+            row.Children.Add(box);
+            return box;
+        }
+
         protected override ComboBox ParamBox => _name;
 
         protected override ParamKey? Param(SpecOptions options) => options.Vendor.NameParam;
 
         protected override string TableText(SpecOptions options) => options.Vendor.Rules;
 
-        protected override void LoadOwn(SpecOptions options) => _overwrite.IsChecked = options.Vendor.Overwrite;
+        protected override void LoadOwn(SpecOptions options)
+        {
+            VendorSettings vd = options.Vendor;
+            _overwrite.IsChecked = vd.Overwrite;
+            _fill.IsChecked = vd.FillEmpty;
+            _units.IsChecked = vd.FixUnits;
+            _brands.IsChecked = vd.CleanMakers;
+            _emptyMark.Text = vd.EmptyMark;
+            _emptyCode.Text = vd.EmptyCode;
+            _emptyMaker.Text = vd.EmptyMaker;
+            _emptyNote.Text = vd.EmptyNote;
+        }
 
         protected override void Parse(string text, List<ConfigIssue> issues) => VendorSettings.ParseRules(text, issues);
 
@@ -284,6 +336,13 @@ namespace VKTools.Revit.UI
         {
             VendorSettings vd = options.Vendor.Clone();
             vd.Overwrite = _overwrite.IsChecked == true;
+            vd.FillEmpty = _fill.IsChecked == true;
+            vd.FixUnits = _units.IsChecked == true;
+            vd.CleanMakers = _brands.IsChecked == true;
+            vd.EmptyMark = _emptyMark.Text.Trim();
+            vd.EmptyCode = _emptyCode.Text.Trim();
+            vd.EmptyMaker = _emptyMaker.Text.Trim();
+            vd.EmptyNote = _emptyNote.Text.Trim();
             vd.NameParam = SelectedParam;
             vd.Rules = Table.Text();
             options.Vendor = vd;
@@ -295,13 +354,15 @@ namespace VKTools.Revit.UI
     {
         private readonly RadioButton _sub;
         private readonly RadioButton _flat;
+        private readonly TextBox _own;
         private readonly ComboBox _param;
         private readonly WrapPanel _schedules;
 
         public PositionsPanel(string documentTitle)
             : base("positions.csv", documentTitle,
                 "Спецификации: первая подходящая строка сверху. «Спецификация» — часть имени или маска с * («*ниже 0,000*»), «*» — все. "
-                + "«Нумерация»: «с 1» — свои номера 1, 2, 3… по порядку строк; «не трогать» — номера не меняются. Смотрятся только оформленные "
+                + "«Нумерация»: «с 1» — свои номера 1, 2, 3… по порядку строк; «том ВК1» — сквозная: все спецификации этого тома подряд, в порядке строк таблицы (под одной маской — сначала «ниже», потом «выше»); "
+                + "«не трогать» — номера не меняются. Смотрятся только оформленные "
                 + "(«ADSK_Назначение вида» = «Оформленные спецификации» или созданные кнопкой). «Примечание» — для себя.",
                 PositionSettings.Columns, "Спецификации → строк, номера, сколько изменится (по последнему «Обновить»)")
         {
@@ -334,6 +395,18 @@ namespace VKTools.Revit.UI
             modes.Children.Add(_sub);
             modes.Children.Add(_flat);
             Top.Children.Add(modes);
+            var ownRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
+            ownRow.Children.Add(new TextBlock { Text = "Со своим номером", Width = 110, VerticalAlignment = VerticalAlignment.Center });
+            _own = new TextBox
+            {
+                Width = 360,
+                VerticalContentAlignment = VerticalAlignment.Center,
+                ToolTip = "Для режима «через точку»: вложенные детали, которым подномер не нужен, — части наименования или маски через «;», "
+                    + "например «Направляющая; Хомут червячный». Остальные (начинка шкафа, крепёж фланцев) остаются под родителем.",
+            };
+            _own.TextChanged += (s, e) => RaiseChanged();
+            ownRow.Children.Add(_own);
+            Top.Children.Add(ownRow);
             var pick = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
             var pickLabel = new TextBlock { Text = "Нумеровать", Width = 110, VerticalAlignment = VerticalAlignment.Top };
             DockPanel.SetDock(pickLabel, Dock.Left);
@@ -389,6 +462,7 @@ namespace VKTools.Revit.UI
         {
             _sub.IsChecked = options.Positions.SubNumbers;
             _flat.IsChecked = !options.Positions.SubNumbers;
+            _own.Text = options.Positions.OwnNumberDetails;
         }
 
         protected override void Parse(string text, List<ConfigIssue> issues) => PositionSettings.ParseRules(text, issues);
@@ -397,6 +471,7 @@ namespace VKTools.Revit.UI
         {
             PositionSettings ps = options.Positions.Clone();
             ps.SubNumbers = _sub.IsChecked == true;
+            ps.OwnNumberDetails = _own.Text.Trim();
             ps.PosParam = SelectedParam;
             ps.Rules = Table.Text();
             options.Positions = ps;

@@ -254,7 +254,8 @@ namespace VKTools.Revit.UI
                 : options.Module == SpecModule.Positions
                     ? $"позиция в {options.Positions.PosParam?.Name ?? "не выбран"}, вложенные {(options.Positions.SubNumbers ? "через точку" : "по порядку")}, правил {PositionSettings.ParseRules(options.Positions.Rules, new List<ConfigIssue>()).Count}"
                 : options.Module == SpecModule.Vendor
-                    ? $"{(options.Vendor.Overwrite ? "перезапись заполненных" : "только пустые")}, поиск по {options.Vendor.NameParam?.Name ?? "не выбран"}, правил {VendorSettings.ParseRules(options.Vendor.Rules, new List<ConfigIssue>()).Count}"
+                    ? $"{(options.Vendor.Overwrite ? "перезапись заполненных" : "только пустые")}, поиск по {options.Vendor.NameParam?.Name ?? "не выбран"}, правил {VendorSettings.ParseRules(options.Vendor.Rules, new List<ConfigIssue>()).Count}, "
+                        + $"пустые графы {(options.Vendor.FillEmpty ? "заполняются" : "не заполняются")}, единицы {(options.Vendor.FixUnits ? "да" : "нет")}, бренды {(options.Vendor.CleanMakers ? "да" : "нет")}"
                 : options.Module == SpecModule.PipeNames
                     ? $"имена {(options.PipeNames.WriteName ? "пишутся" : "только проверка")} в {options.PipeNames.NameParam?.Name ?? "не выбран"}, правил {PipeNameSettings.ParseRules(options.PipeNames.Rules, new List<ConfigIssue>()).Count}"
                 : options.Module == SpecModule.Insulation
