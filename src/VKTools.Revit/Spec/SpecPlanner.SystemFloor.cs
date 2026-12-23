@@ -161,7 +161,7 @@ namespace VKTools.Revit.Spec
                 if (floorKey != null)
                 {
                     (string? value, string? problem) = ResolveFloor(e, sf, count: true);
-                    PlanSelf(M, e, floorKey, value, problem, "уровень", null);
+                    if (!KeepsFloor(e, floorKey, sf, value)) PlanSelf(M, e, floorKey, value, problem, "уровень", null);
                     counts[1]++;
                 }
             }
@@ -193,6 +193,9 @@ namespace VKTools.Revit.Spec
                 if (floorKey != null)
                 {
                     (string? value, string? problem) = ResolveFloor(host, sf, count: false);
+                    // Этаж основы оставлен как заполнен — изоляция получает его же, а не уровень
+                    if (sf.KeepFloor && FilledText(host, floorKey) is string kept) (value, problem) = (kept, null);
+                    if (KeepsFloor(ins, floorKey, sf, value)) continue;
                     PlanSelf(M, ins, floorKey, value, problem == null ? null : "основа: " + problem, $"основа {hostId}", hostId);
                 }
             }
@@ -228,6 +231,29 @@ namespace VKTools.Revit.Spec
                 }
                 candidate.Nested++;
             }
+        }
+
+        private string? FilledText(Element e, ParamKey key)
+        {
+            Parameter? p = _access.Find(e, key);
+            string text = p != null && p.StorageType == StorageType.String ? (p.AsString() ?? string.Empty).Trim() : string.Empty;
+            return text.Length > 0 ? text : null;
+        }
+
+        /// <summary>Этаж уже заполнен и по настройке не перезаписывается; отличие от уровня — в отчёт.</summary>
+        private bool KeepsFloor(Element e, ParamKey key, SystemFloorSettings sf, string? value)
+        {
+            if (!sf.KeepFloor || !(FilledText(e, key) is string filled)) return false;
+            // Вложенные и зона берут оставленное значение
+            _pending[(e.Id.ToLong(), key.Id)] = ParamValue.OfText(filled);
+            if (string.IsNullOrEmpty(value) || string.Equals(filled, value, StringComparison.Ordinal))
+            {
+                _plan.CountUnchanged(SpecModule.SystemFloor);
+                return true;
+            }
+            _plan.AddIssue(SpecModule.SystemFloor, Severity.Info, key.Name, "уже заполнен иначе, чем уровень элемента — не меняем", "заполненный этаж", e.Id.ToLong())
+                .Action = "Так и должно быть, если этаж выверен. Элементы переставили или изменили таблицу этажей — снимите «Заполненный этаж не менять».";
+            return true;
         }
 
         /// <summary>Второй параметр системы: только у элементов, где он есть, без замечаний про пустое (их уже дал основной).</summary>

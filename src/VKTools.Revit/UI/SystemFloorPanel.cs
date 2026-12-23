@@ -90,6 +90,7 @@ namespace VKTools.Revit.UI
         private readonly ComboBox _systemParam;
         private readonly ComboBox _mirrorParam;
         private readonly CheckBox _writeFloor;
+        private readonly CheckBox _keepFloor;
         private readonly ComboBox _floorParam;
         private readonly CheckBox _insulation;
         private readonly CheckBox _writeRoom;
@@ -135,6 +136,10 @@ namespace VKTools.Revit.UI
             _floorParam = ParamCombo();
             floor.Children.Add(_writeFloor);
             floor.Children.Add(_floorParam);
+            _keepFloor = new CheckBox { Content = "Заполненный этаж не менять", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0),
+                ToolTip = "Этаж пишется только в пустые. Снимите, если элементы переставили на другой этаж или изменилась таблица этажей ниже:"
+                    + " тогда этаж всех элементов станет равен их уровню, и строки могут перейти между «ниже» и «выше»." };
+            floor.Children.Add(_keepFloor);
             top.Children.Add(floor);
 
             _insulation = new CheckBox { Content = "Изоляция труб получает систему и этаж своей трубы или фитинга (основы)", Margin = new Thickness(0, 0, 0, 4) };
@@ -219,7 +224,7 @@ namespace VKTools.Revit.UI
             _floors.Columns.Add(result);
             Children.Add(_floors);
 
-            foreach (CheckBox box in new[] { _writeSystem, _writeFloor, _insulation, _writeRoom, _chainNested }) box.Click += (s, e) => RaiseChanged();
+            foreach (CheckBox box in new[] { _writeSystem, _writeFloor, _keepFloor, _insulation, _writeRoom, _chainNested }) box.Click += (s, e) => RaiseChanged();
             _systemParam.SelectionChanged += (s, e) => RaiseChanged();
             _floorParam.SelectionChanged += (s, e) => RaiseChanged();
             _mirrorParam.SelectionChanged += (s, e) => RaiseChanged();
@@ -305,6 +310,7 @@ namespace VKTools.Revit.UI
                 CheckLimit();
                 _writeSystem.IsChecked = sf.WriteSystem;
                 _writeFloor.IsChecked = sf.WriteFloor;
+                _keepFloor.IsChecked = sf.KeepFloor;
                 _insulation.IsChecked = sf.Insulation;
                 _writeRoom.IsChecked = sf.WriteRoom;
                 _chainNested.IsChecked = sf.ChainNested;
@@ -343,6 +349,7 @@ namespace VKTools.Revit.UI
             sf.MirrorParam = (_mirrorParam.SelectedItem as ParamOption)?.Key;
             sf.WriteSystem = _writeSystem.IsChecked == true;
             sf.WriteFloor = _writeFloor.IsChecked == true;
+            sf.KeepFloor = _keepFloor.IsChecked == true;
             sf.Insulation = _insulation.IsChecked == true;
             sf.WriteRoom = _writeRoom.IsChecked == true;
             object? zone = _zone.SelectedItem;

@@ -82,6 +82,12 @@ namespace VKTools.Core.Spec
         public bool WriteFloor { get; set; } = true;
 
         /// <summary>
+        /// Заполненный этаж не перезаписывать именем уровня (0.19.1). На Пушкареве этаж выверен по реальной отметке, а уровень у 905 элементов
+        /// другой: перезапись перекинула бы их между «ниже» и «выше». Умолчание — да для «Р_», нет для ADSK_ (как раньше).
+        /// </summary>
+        public bool KeepFloor { get; set; } = ParamProfile.IsOwn;
+
+        /// <summary>
         /// «Р_Номер помещения» по помещениям АР (модель и загруженные связи), 0.16.0: для спецификации по помещению (насосная).
         /// Помещений нет нигде — ничего не пишется.
         /// </summary>
@@ -173,6 +179,7 @@ namespace VKTools.Core.Spec
             MirrorParam = MirrorParam,
             WriteSystem = WriteSystem,
             WriteFloor = WriteFloor,
+            KeepFloor = KeepFloor,
             Insulation = Insulation,
             ChainNested = ChainNested,
             Categories = Categories.ToList(),
@@ -197,7 +204,7 @@ namespace VKTools.Core.Spec
         }
 
         private string Flags() =>
-            $"system={B(WriteSystem)};floor={B(WriteFloor)};insulation={B(Insulation)};nested={B(ChainNested)};room={B(WriteRoom)}";
+            $"system={B(WriteSystem)};floor={B(WriteFloor)};insulation={B(Insulation)};nested={B(ChainNested)};room={B(WriteRoom)};keepfloor={B(KeepFloor)}";
 
         private static string B(bool value) => value ? "1" : "0";
 
@@ -255,6 +262,7 @@ namespace VKTools.Core.Spec
                     case "insulation": result.Insulation = on; break;
                     case "nested": result.ChainNested = on; break;
                     case "room": result.WriteRoom = on; break;
+                    case "keepfloor": result.KeepFloor = on; break;
                 }
             }
             string zone = settings.Get(ZoneKey) ?? string.Empty;

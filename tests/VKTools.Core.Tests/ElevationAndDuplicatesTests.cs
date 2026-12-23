@@ -116,6 +116,56 @@ namespace VKTools.Core.Tests
         }
 
         [Fact]
+        public void Муфты_Ду100_и_Ду65_одного_типа_не_дубли()
+        {
+            AuditElement a = El(1, 0, parent: 100);
+            var b = new AuditElement(2, new[] { "Муфта грувлочная Ду65", "1" })
+            {
+                Numbers = a.Numbers, Family = a.Family, Type = a.Type, Category = a.Category, Parent = 200, Place = a.Place,
+            };
+            Assert.Empty(Of(ScheduleAudit.Duplicates, a, b));
+        }
+
+        [Fact]
+        public void Одно_имя_у_разных_семейств_не_смена_типа()
+        {
+            AuditElement a = El(1, 0);
+            a.Family = "Угольник";
+            a.OwnName = a.AdskName = "Угольник 90° 20";
+            AuditElement b = El(2, 500, type: "Поворот");
+            b.Family = "Поворот с фиксатором";
+            b.OwnName = "Угольник 90° 20";
+            b.AdskName = "Труба из сшитого полиэтилена";
+            Assert.DoesNotContain(Of(ScheduleAudit.Stale, a, b), x => x.Severity == Severity.Warning);
+        }
+
+        [Fact]
+        public void Заполненный_этаж_не_меняется_только_для_своих_параметров_и_галка_хранится()
+        {
+            ParamSetKind before = ParamProfile.Active;
+            try
+            {
+                ParamProfile.Active = ParamSetKind.Adsk;
+                Assert.False(SystemFloorSettings.Default().KeepFloor);
+                ParamProfile.Active = ParamSetKind.Own;
+                SystemFloorSettings sf = SystemFloorSettings.Default();
+                Assert.True(sf.KeepFloor);
+                sf.KeepFloor = false;
+                var settings = new SpecProjectSettings();
+                sf.StoreTo(settings, false);
+                Assert.False(SystemFloorSettings.Parse(settings, new List<ConfigIssue>())!.KeepFloor);
+                Assert.False(sf.Clone().KeepFloor);
+                // Настройка прежней версии: галки нет — действует умолчание
+                settings.Set("sf.flags", "system=1;floor=1");
+                Assert.True(SystemFloorSettings.Parse(settings, new List<ConfigIssue>())!.KeepFloor);
+            }
+            finally
+            {
+                ParamProfile.Active = before;
+            }
+        }
+
+        [Fact]
         public void Элемент_в_двух_спецификациях_сам_себе_не_дубль()
         {
             AuditElement e = El(1, 0);

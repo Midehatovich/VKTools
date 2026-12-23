@@ -768,16 +768,20 @@ namespace VKTools.Core.Schedules
         private static void CheckDuplicates(IReadOnlyList<AuditSchedule> schedules, List<CheckFinding> findings)
         {
             var elements = new Dictionary<long, AuditElement>();
+            // Один тип может быть двумя изделиями: муфты Ду100 и Ду65 адаптера и перехода отличаются только наименованием (Пушкарев)
+            var names = new Dictionary<long, string>();
             foreach (AuditSchedule schedule in schedules)
             {
                 int qty = Index(schedule, AuditRole.Quantity);
+                int name = Index(schedule, AuditRole.Name);
                 foreach (AuditElement e in schedule.Elements)
                 {
+                    names[e.Id] = name < 0 ? string.Empty : Value(e, name);
                     if (e.Place == null || e.Place.Count != 6 || (qty >= 0 && Math.Abs(Number(e, qty)) < 1e-9)) continue;
                     elements[e.Id] = e;
                 }
             }
-            foreach (var group in elements.Values.GroupBy(e => (e.Category, e.Family, e.Type, e.Size)))
+            foreach (var group in elements.Values.GroupBy(e => (e.Category, e.Family, e.Type, e.Size, Name: names[e.Id])))
             {
                 List<AuditElement> sorted = group.OrderBy(e => e.Place![0]).ThenBy(e => e.Id).ToList();
                 var extra = new List<AuditElement>();
@@ -834,16 +838,17 @@ namespace VKTools.Core.Schedules
             foreach ((string what, Func<AuditElement, string> own, Func<AuditElement, string> adsk) in new (string, Func<AuditElement, string>, Func<AuditElement, string>)[]
                 { ("Наименование", e => e.OwnName, e => e.AdskName), ("Код изделия", e => e.OwnCode, e => e.AdskCode) })
             {
-                var source = new Dictionary<string, AuditElement>(StringComparer.Ordinal);
+                // Только в своём семействе: одно имя у разных семейств бывает задумано (повороты REHAU на Пушкареве)
+                var source = new Dictionary<(string Family, string Value), AuditElement>();
                 foreach (AuditElement e in elements.Values)
                 {
                     string value = adsk(e);
-                    if (!IsBlank(value) && !source.ContainsKey(value)) source[value] = e;
+                    if (!IsBlank(value) && !source.ContainsKey((e.Family, value))) source[(e.Family, value)] = e;
                 }
-                var stale = elements.Values.Where(e => Differs(own(e), adsk(e)) && source.TryGetValue(own(e), out AuditElement? other) && !SameTypeSize(e, other));
+                var stale = elements.Values.Where(e => Differs(own(e), adsk(e)) && source.TryGetValue((e.Family, own(e)), out AuditElement? other) && !SameTypeSize(e, other));
                 foreach (var group in stale.GroupBy(e => (e.Family, e.Type, e.Size, Own: own(e), Adsk: adsk(e))).OrderByDescending(g => g.Count()))
                 {
-                    AuditElement other = source[group.Key.Own];
+                    AuditElement other = source[(group.Key.Family, group.Key.Own)];
                     var finding = new CheckFinding(Stale, Severity.Warning,
                         $"{group.Count()} эл. «{group.Key.Family}: {group.Key.Type}»: «Р_{what}» как у другого типоразмера («{other.Family}: {other.Type}»" + (other.Size.Length > 0 ? $", {other.Size}" : string.Empty) + ")")
                     {
