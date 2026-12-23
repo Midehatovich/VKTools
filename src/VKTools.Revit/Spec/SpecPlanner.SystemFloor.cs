@@ -153,7 +153,9 @@ namespace VKTools.Revit.Spec
                     // Родитель другой категории без своего сокращения — не элемент системы: молча пропускаем
                     if (!(isParent && OwnCodes(e).Count == 0))
                     {
-                        PlanSelf(M, e, systemKey, value, problem, "«Сокращение для системы»", null);
+                        // Второй параметр системы получает то же, что осталось в основном
+                        if (sf.KeepSystem && FilledText(e, systemKey) is string own) (value, problem) = Keep(e, systemKey, own, value, SystemKept);
+                        else PlanSelf(M, e, systemKey, value, problem, "«Сокращение для системы»", null);
                         PlanMirror(M, e, mirrorKey, value, problem, "«Сокращение для системы»", null);
                         counts[0]++;
                     }
@@ -187,7 +189,9 @@ namespace VKTools.Revit.Spec
                 if (systemKey != null)
                 {
                     (string? value, string? problem) = ResolveSystem(host);
-                    PlanSelf(M, ins, systemKey, value, problem == null ? null : "основа: " + problem, $"основа {hostId}", hostId);
+                    if (sf.KeepSystem && FilledText(host, systemKey) is string hostSystem) (value, problem) = (hostSystem, null);
+                    if (sf.KeepSystem && FilledText(ins, systemKey) is string own) (value, problem) = Keep(ins, systemKey, own, value, SystemKept);
+                    else PlanSelf(M, ins, systemKey, value, problem == null ? null : "основа: " + problem, $"основа {hostId}", hostId);
                     PlanMirror(M, ins, mirrorKey, value, problem == null ? null : "основа: " + problem, $"основа {hostId}", hostId);
                 }
                 if (floorKey != null)
@@ -244,16 +248,23 @@ namespace VKTools.Revit.Spec
         private bool KeepsFloor(Element e, ParamKey key, SystemFloorSettings sf, string? value)
         {
             if (!sf.KeepFloor || !(FilledText(e, key) is string filled)) return false;
-            // Вложенные и зона берут оставленное значение
-            _pending[(e.Id.ToLong(), key.Id)] = ParamValue.OfText(filled);
-            if (string.IsNullOrEmpty(value) || string.Equals(filled, value, StringComparison.Ordinal))
-            {
-                _plan.CountUnchanged(SpecModule.SystemFloor);
-                return true;
-            }
-            _plan.AddIssue(SpecModule.SystemFloor, Severity.Info, key.Name, "уже заполнен иначе, чем уровень элемента — не меняем", "заполненный этаж", e.Id.ToLong())
-                .Action = "Так и должно быть, если этаж выверен. Элементы переставили или изменили таблицу этажей — снимите «Заполненный этаж не менять».";
+            Keep(e, key, filled, value, FloorKept);
             return true;
+        }
+
+        private static readonly (string Reason, string Subject, string Action) FloorKept = ("уже заполнен иначе, чем уровень элемента — не меняем", "заполненный этаж",
+            "Так и должно быть, если этаж выверен. Элементы переставили или изменили таблицу этажей — снимите «Заполненный этаж не менять».");
+
+        private static readonly (string Reason, string Subject, string Action) SystemKept = ("уже заполнена иначе, чем система в модели — не меняем", "заполненная система",
+            "Так и должно быть, если система выверена. Системы переименовали — снимите «Заполненную систему не менять».");
+
+        /// <summary>Оставить заполненное: вложенные и зона возьмут его же; отличие от модели — в отчёт.</summary>
+        private (string? Value, string? Problem) Keep(Element e, ParamKey key, string filled, string? model, (string Reason, string Subject, string Action) text)
+        {
+            _pending[(e.Id.ToLong(), key.Id)] = ParamValue.OfText(filled);
+            if (string.IsNullOrEmpty(model) || string.Equals(filled, model, StringComparison.Ordinal)) _plan.CountUnchanged(SpecModule.SystemFloor);
+            else _plan.AddIssue(SpecModule.SystemFloor, Severity.Info, key.Name, text.Reason, text.Subject, e.Id.ToLong()).Action = text.Action;
+            return (filled, null);
         }
 
         /// <summary>Второй параметр системы: только у элементов, где он есть, без замечаний про пустое (их уже дал основной).</summary>

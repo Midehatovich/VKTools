@@ -91,6 +91,7 @@ namespace VKTools.Revit.UI
         private readonly ComboBox _mirrorParam;
         private readonly CheckBox _writeFloor;
         private readonly CheckBox _keepFloor;
+        private readonly CheckBox _keepSystem;
         private readonly ComboBox _floorParam;
         private readonly CheckBox _insulation;
         private readonly CheckBox _writeRoom;
@@ -121,6 +122,10 @@ namespace VKTools.Revit.UI
             _systemParam = ParamCombo();
             system.Children.Add(_writeSystem);
             system.Children.Add(_systemParam);
+            _keepSystem = new CheckBox { Content = "Заполненную систему не менять", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0),
+                ToolTip = "Система пишется только в пустые. Отметьте, если в спецификации раздел выверен иначе, чем в модели (например «К4» при типе системы К4.1)."
+                    + " Не отмечено — после переименования системы значение обновится." };
+            system.Children.Add(_keepSystem);
             top.Children.Add(system);
 
             var mirror = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
@@ -224,7 +229,7 @@ namespace VKTools.Revit.UI
             _floors.Columns.Add(result);
             Children.Add(_floors);
 
-            foreach (CheckBox box in new[] { _writeSystem, _writeFloor, _keepFloor, _insulation, _writeRoom, _chainNested }) box.Click += (s, e) => RaiseChanged();
+            foreach (CheckBox box in new[] { _writeSystem, _writeFloor, _keepFloor, _keepSystem, _insulation, _writeRoom, _chainNested }) box.Click += (s, e) => RaiseChanged();
             _systemParam.SelectionChanged += (s, e) => RaiseChanged();
             _floorParam.SelectionChanged += (s, e) => RaiseChanged();
             _mirrorParam.SelectionChanged += (s, e) => RaiseChanged();
@@ -311,6 +316,7 @@ namespace VKTools.Revit.UI
                 _writeSystem.IsChecked = sf.WriteSystem;
                 _writeFloor.IsChecked = sf.WriteFloor;
                 _keepFloor.IsChecked = sf.KeepFloor;
+                _keepSystem.IsChecked = sf.KeepSystem;
                 _insulation.IsChecked = sf.Insulation;
                 _writeRoom.IsChecked = sf.WriteRoom;
                 _chainNested.IsChecked = sf.ChainNested;
@@ -350,6 +356,7 @@ namespace VKTools.Revit.UI
             sf.WriteSystem = _writeSystem.IsChecked == true;
             sf.WriteFloor = _writeFloor.IsChecked == true;
             sf.KeepFloor = _keepFloor.IsChecked == true;
+            sf.KeepSystem = _keepSystem.IsChecked == true;
             sf.Insulation = _insulation.IsChecked == true;
             sf.WriteRoom = _writeRoom.IsChecked == true;
             object? zone = _zone.SelectedItem;

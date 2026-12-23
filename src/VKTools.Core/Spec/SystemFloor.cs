@@ -88,6 +88,12 @@ namespace VKTools.Core.Spec
         public bool KeepFloor { get; set; } = ParamProfile.IsOwn;
 
         /// <summary>
+        /// Заполненную систему не перезаписывать сокращением из модели (0.19.2): на Пушкареве раздел «К4» выпущен, а тип системы у него К4.1.
+        /// По умолчанию нет: после переименования системы «Р_» обычно должен обновиться.
+        /// </summary>
+        public bool KeepSystem { get; set; }
+
+        /// <summary>
         /// «Р_Номер помещения» по помещениям АР (модель и загруженные связи), 0.16.0: для спецификации по помещению (насосная).
         /// Помещений нет нигде — ничего не пишется.
         /// </summary>
@@ -180,6 +186,7 @@ namespace VKTools.Core.Spec
             WriteSystem = WriteSystem,
             WriteFloor = WriteFloor,
             KeepFloor = KeepFloor,
+            KeepSystem = KeepSystem,
             Insulation = Insulation,
             ChainNested = ChainNested,
             Categories = Categories.ToList(),
@@ -204,7 +211,7 @@ namespace VKTools.Core.Spec
         }
 
         private string Flags() =>
-            $"system={B(WriteSystem)};floor={B(WriteFloor)};insulation={B(Insulation)};nested={B(ChainNested)};room={B(WriteRoom)};keepfloor={B(KeepFloor)}";
+            $"system={B(WriteSystem)};floor={B(WriteFloor)};insulation={B(Insulation)};nested={B(ChainNested)};room={B(WriteRoom)};keepfloor={B(KeepFloor)};keepsystem={B(KeepSystem)}";
 
         private static string B(bool value) => value ? "1" : "0";
 
@@ -263,6 +270,7 @@ namespace VKTools.Core.Spec
                     case "nested": result.ChainNested = on; break;
                     case "room": result.WriteRoom = on; break;
                     case "keepfloor": result.KeepFloor = on; break;
+                    case "keepsystem": result.KeepSystem = on; break;
                 }
             }
             string zone = settings.Get(ZoneKey) ?? string.Empty;

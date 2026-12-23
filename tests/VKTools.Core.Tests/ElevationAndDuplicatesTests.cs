@@ -140,6 +140,20 @@ namespace VKTools.Core.Tests
         }
 
         [Fact]
+        public void Галка_заполненную_систему_не_менять_выключена_и_хранится()
+        {
+            SystemFloorSettings sf = SystemFloorSettings.Default();
+            Assert.False(sf.KeepSystem);
+            string before = sf.Signature();
+            sf.KeepSystem = true;
+            Assert.NotEqual(before, sf.Signature());
+            Assert.True(sf.Clone().KeepSystem);
+            var settings = new SpecProjectSettings();
+            sf.StoreTo(settings, false);
+            Assert.True(SystemFloorSettings.Parse(settings, new List<ConfigIssue>())!.KeepSystem);
+        }
+
+        [Fact]
         public void Заполненный_этаж_не_меняется_только_для_своих_параметров_и_галка_хранится()
         {
             ParamSetKind before = ParamProfile.Active;
