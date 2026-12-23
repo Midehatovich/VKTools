@@ -235,6 +235,7 @@ namespace VKTools.Revit.Spec
             int changed = 0;
             int rowsChanged = 0;
             int max = 0;
+            int guardedBefore = _guarded;
             for (int i = 0; i < units.Count; i++)
             {
                 PositionUnit unit = units[i];
@@ -256,12 +257,23 @@ namespace VKTools.Revit.Spec
                 }
                 if (rowChanged) rowsChanged++;
             }
+            int busy = _guarded - guardedBefore;
+            if (busy > 0)
+            {
+                // Регрессия КрМа3 2026-12-02: занятые коллегой элементы не перенумеровались — в таблице дыры и «‹варианты›»
+                _plan.AddIssue(M, Severity.Warning, posKey.Name, $"{title}: не записано значений: {busy.ToString(CultureInfo.InvariantCulture)} (элементы заняты или в группе) — их номера не изменятся, "
+                    + "в спецификации будут дыры в нумерации и «‹варианты›»", vs.Name)
+                    .Action = "После того как коллеги освободят элементы: синхронизируйтесь, «Обновить до последней версии» и запустите «Позиции» снова.";
+            }
             int subRows = units.Count(u => u.Parent != null);
             int skipped = units.Count(u => u.Skip);
             _plan.Preview.Add($"{title}: строк {units.Count}, номера 1…{max}" + (subRows > 0 ? $", деталей под родителем {subRows}" : string.Empty)
                 + (skipped > 0 ? $", без номера («!», без наименования) {skipped}" : string.Empty) + $"; меняется строк {rowsChanged}, элементов {changed}; {orderNote}{keyNote}.");
             return true;
         }
+
+        /// <summary>Сколько записей «Позиций» не прошло из-за занятости (счётчик на прогон).</summary>
+        private int _guarded;
 
         /// <summary>Записать текст в параметр элемента (позиция или ключ). true — значение меняется (изменение в плане).</summary>
         private bool WritePositionText(Element e, ParamKey key, string value, string subject, string source, long? parentId, bool countUnchanged)
@@ -293,7 +305,11 @@ namespace VKTools.Revit.Spec
                 _plan.AddIssue(M, Severity.Error, key.Name, "только для чтения: задан формулой или связан в семействе", subject, id);
                 return false;
             }
-            if (Guard(M, e, p, key.Name, subject)) return false;
+            if (Guard(M, e, p, key.Name, subject))
+            {
+                _guarded++;
+                return false;
+            }
             AddChange(M, e, key, current, ParamValue.OfText(value), source, parentId);
             return true;
         }

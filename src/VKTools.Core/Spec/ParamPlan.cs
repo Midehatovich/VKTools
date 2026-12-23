@@ -218,6 +218,9 @@ namespace VKTools.Core.Spec
         /// <summary>Правила отдела недоступны или с ошибками: запись запрещена (REQ-CFG-003).</summary>
         public string? WriteBlockedReason { get; set; }
 
+        /// <summary>Запись разрешена частично (галка «записывать остальное»): элементы, занятые коллегами или устаревшие, пропущены. Текст для отчёта; null — не было.</summary>
+        public string? BusySkipped { get; set; }
+
         public int Unchanged(SpecModule module) => _unchanged.TryGetValue(module, out int n) ? n : 0;
 
         public void CountUnchanged(SpecModule module, int count = 1) => _unchanged[module] = Unchanged(module) + count;

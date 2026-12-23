@@ -55,7 +55,7 @@ namespace VKTools.Revit.UI
         private string _systemPreset = ScheduleRequest.PresetAll;
         private string _floorPreset = ScheduleRequest.PresetAll;
 
-        public CreateScheduleWindow(string documentTitle, ScheduleModelData data)
+        public CreateScheduleWindow(string documentTitle, ScheduleModelData data, ISet<ChainStep>? skipped = null)
         {
             _data = data;
             this.ApplyDefaultLook();
@@ -312,7 +312,10 @@ namespace VKTools.Revit.UI
             body.Children.Add(new GroupBox { Header = "После «Создать» применить по порядку (настройки — сохранённые в модели)", Content = chain, Padding = new Thickness(6), Margin = new Thickness(0, 8, 0, 0) });
             foreach (ChainStep step in ScheduleChain.Order)
             {
-                var box = new CheckBox { Content = ScheduleChain.Title(step) + StepHint(step), IsChecked = true, Margin = new Thickness(0, 1, 0, 1) };
+                // Профиль «не трогать» из «Подготовить и собрать» (в модели): такие шаги по умолчанию сняты — например, на ПТ Пушкарева
+                // «Изоляция», «Имена труб» и «Запас труб» переписали бы ручные правки Р_
+                bool off = skipped != null && skipped.Contains(step);
+                var box = new CheckBox { Content = ScheduleChain.Title(step) + StepHint(step) + (off ? " — в профиле модели «не трогать»" : string.Empty), IsChecked = !off, Margin = new Thickness(0, 1, 0, 1) };
                 _stepBoxes[step] = box;
                 chain.Children.Add(box);
             }
@@ -503,7 +506,7 @@ namespace VKTools.Revit.UI
             int count = _data.Count(systems, set.Systems.All, floors, set.Floors.All, set.Rooms, set.Zones.Conditions);
             var lines = new List<string>
             {
-                $"Попадёт элементов ВК: {count.ToString(CultureInfo.CurrentCulture)} (без расчётных позиций). Название: «{name}».",
+                $"Попадёт элементов ВК: {count.ToString(CultureInfo.CurrentCulture)} (включая уже созданные расчётные позиции). Название: «{name}».",
             };
             if (set.Error == null)
             {

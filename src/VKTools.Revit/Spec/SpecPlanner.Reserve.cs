@@ -220,6 +220,13 @@ namespace VKTools.Revit.Spec
                 double k = item.Rule.K!.Value;
                 double qty = ReserveMath.Quantity(item.LengthM, k);
                 Parameter p = item.Parameter;
+                // 0.17.7 (решение 2026-12-01): количество 0 стоит намеренно (ВЧШГ КрМа3, трубы вне учёта) — не трогаем.
+                // Пустое значение (новая труба, параметр не задан) считается как обычно.
+                if (IsExplicitZero(p))
+                {
+                    Skip("количество 0 — намеренно, не пересчитывается");
+                    continue;
+                }
                 double? oldM;
                 ParamValue value;
                 bool same;
@@ -341,6 +348,15 @@ namespace VKTools.Revit.Spec
             {
                 return string.Empty;
             }
+        }
+
+        /// <summary>Количество задано и равно 0 (не пустое): число HasValue и 0, текст «0» / «0,0».</summary>
+        private static bool IsExplicitZero(Parameter p)
+        {
+            if (p.StorageType == StorageType.Double) return p.HasValue && Math.Abs(p.AsDouble()) < 1e-9;
+            if (p.StorageType == StorageType.Integer) return p.HasValue && p.AsInteger() == 0;
+            string text = (p.AsString() ?? string.Empty).Trim().Replace(',', '.');
+            return text.Length > 0 && double.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double v) && Math.Abs(v) < 1e-9;
         }
     }
 }

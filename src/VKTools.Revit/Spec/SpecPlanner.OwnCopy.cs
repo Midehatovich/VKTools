@@ -15,6 +15,7 @@ namespace VKTools.Revit.Spec
     /// <summary>
     /// Свой набор «Р_» (0.14.0, объект «Пушкарев»): «Система и этаж» заодно копирует ADSK_* → Р_* (позиция, наименование, марка, код,
     /// завод, единица, количество, масса, примечание) у всех элементов ВК, включая вложенные. Источник — экземпляр, пустой — тип.
+    /// С 0.17.7 — только в пустые Р_ (заполненные не трогаются).
     /// ADSK_* не меняются. Не копируется то, что считают другие шаги цепочки, иначе значения скакали бы туда-обратно:
     /// наименование труб («Имена труб» с записью) и изоляции («Изоляция» с наименованием), марка/код/завод изоляции («Изоляция»),
     /// количество жёстких труб и изоляции на трубах («Запас труб»). Служебные позиции _SYS_ заполняет их модуль.
@@ -91,6 +92,9 @@ namespace VKTools.Revit.Spec
                         missing[$"{own.Name} · {category}"] = missing.TryGetValue($"{own.Name} · {category}", out int m) ? m + 1 : 1;
                         continue;
                     }
+                    // 0.17.7 (решение 2026-12-01, регрессия КрМа3): копия только в пустые Р_ — выверенные вручную значения
+                    // (опечатки семейств исправлены в Р_) не затираются; новые элементы заполняются из ADSK_
+                    if (HasOwnValue(target)) { Skipped("Р_ уже заполнено — копируется только в пустые"); continue; }
                     ParameterRef adsk = ParamProfile.Adsk(role);
                     ParamKey sourceKey = ParamKey.Shared(adsk.Name, adsk.Guid);
                     Parameter? source = _access.Find(e, sourceKey);
@@ -144,6 +148,15 @@ namespace VKTools.Revit.Spec
                     .Action = "Нажмите «Применить»: плагин сам добавит свои параметры в проект (или Управление → Параметры проекта).";
             }
         }
+
+        /// <summary>Р_ уже заполнено: текст непустой, число задано (в том числе 0 — «любой 0 намеренно», решение 2026-12-02).</summary>
+        private static bool HasOwnValue(Parameter p) => p.StorageType switch
+        {
+            StorageType.String => !string.IsNullOrWhiteSpace(p.AsString()),
+            StorageType.Double => p.HasValue,
+            StorageType.Integer => p.HasValue,
+            _ => p.HasValue,
+        };
 
         private static bool IsBlank(Parameter p) => p.StorageType == StorageType.String && string.IsNullOrWhiteSpace(p.AsString());
 
