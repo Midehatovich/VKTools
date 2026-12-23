@@ -115,8 +115,8 @@ namespace VKTools.Revit.Schedules
             ChainStepResult result = Apply(doc, plan, options.SavedInProject, title, progress, timings);
             if (result.Error == null)
             {
-                IEnumerable<string> lines = scheduleName != null ? plan.Preview.Take(1) : plan.Preview;
-                foreach (string line in lines) result.Summary += " " + line;
+                // Одна спецификация — одна строка; у спецификации тома — весь том (номера соседних сдвигаются)
+                foreach (string line in plan.Preview) result.Summary += " " + line;
             }
             return result;
         }

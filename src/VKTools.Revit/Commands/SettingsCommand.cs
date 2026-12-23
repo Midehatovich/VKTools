@@ -6,12 +6,14 @@ using VKTools.Revit.UI;
 
 namespace VKTools.Revit.Commands
 {
-    [Transaction(TransactionMode.ReadOnly)]
+    /// <summary>«Настройки»: пользователя и профиль объекта (загрузка профиля пишет в модель — поэтому Manual).</summary>
+    [Transaction(TransactionMode.Manual)]
     public sealed class SettingsCommand : IExternalCommand
     {
         public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
         {
-            var window = new SettingsWindow(Host.LoadSettings());
+            Document? doc = commandData.Application.ActiveUIDocument?.Document;
+            var window = new SettingsWindow(Host.LoadSettings(), doc == null || doc.IsFamilyDocument ? null : new ProfileActions(doc));
             window.AttachTo(commandData.Application.MainWindowHandle);
             window.ShowDialog();
             return Result.Succeeded;

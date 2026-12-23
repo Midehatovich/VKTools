@@ -63,11 +63,15 @@ namespace VKTools.Revit.Schedules
             var access = new ParamAccess(doc);
             ParamKey? systemKey = sf.SystemParam;
 
+            (SpecOptions positions, _) = SpecSettingsLoader.Load(doc, SpecModule.Positions);
+            List<PositionRule> positionRules = PositionSettings.ParseRules(positions.Positions.Rules, new List<VKTools.Core.Config.ConfigIssue>());
+
             var audits = new List<AuditSchedule>();
             var seen = new HashSet<long>();
             foreach (ViewSchedule vs in schedules)
             {
                 AuditSchedule audit = Read(doc, vs, access, systemKey, report);
+                audit.Volume = PositionSettings.Match(positionRules, vs.Name)?.Volume ?? string.Empty;
                 audits.Add(audit);
                 foreach (AuditElement e in audit.Elements) seen.Add(e.Id);
                 report.RuleSources.Add($"«{vs.Name}»: {audit.Elements.Count} эл., граф {audit.Fields.Count}" + (audit.Itemized ? ", для каждого экземпляра" : string.Empty));

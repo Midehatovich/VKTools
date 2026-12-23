@@ -85,20 +85,6 @@ namespace VKTools.Revit.Compat
 #endif
         }
 
-        /// <summary>Высота строк спецификации на листе (ГОСТ 21.110: не менее 8 мм). Свойство появилось в Revit 2024; раньше — false.</summary>
-        public static bool TrySetBodyRowHeight(ViewSchedule schedule, double feet)
-        {
-#if REVIT2024_OR_GREATER
-            schedule.RowHeightOverride = RowHeightOverrideOptions.All;
-            schedule.RowHeight = feet;
-            return true;
-#else
-            _ = schedule;
-            _ = feet;
-            return false;
-#endif
-        }
-
         /// <summary>
         /// Округление числа в графе спецификации (шаг <paramref name="accuracy"/>, лишние нули не показываются). Единица — та же,
         /// что в проекте для этого типа данных. false — поле без единиц (текст) или Revit не принимает такой шаг.

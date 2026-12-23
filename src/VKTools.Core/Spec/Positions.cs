@@ -8,20 +8,24 @@ using VKTools.Core.Text;
 
 namespace VKTools.Core.Spec
 {
-    /// <summary>Строка таблицы «Спецификации»: маска имени спецификации → нумеровать с 1 или не трогать.</summary>
+    /// <summary>Строка таблицы «Спецификации»: маска имени спецификации → нумеровать с 1, сквозной по тому или не трогать.</summary>
     public sealed class PositionRule
     {
-        public PositionRule(string mask, bool number, int line)
+        public PositionRule(string mask, bool number, int line, string volume = "")
         {
             Mask = mask;
             Number = number;
             Line = line;
+            Volume = volume;
         }
 
         public string Mask { get; }
 
-        /// <summary>true — «с 1», false — «не трогать».</summary>
+        /// <summary>true — «с 1» или «том …», false — «не трогать».</summary>
         public bool Number { get; }
+
+        /// <summary>Том сквозной нумерации («том ВК1» → «ВК1»); пусто — свои номера с 1.</summary>
+        public string Volume { get; }
 
         public int Line { get; }
 
@@ -39,6 +43,9 @@ namespace VKTools.Core.Spec
         public const string NoteColumn = "Примечание";
         public const string NumberMode = "с 1";
         public const string KeepMode = "не трогать";
+
+        /// <summary>«том ВК1»: спецификации одного тома нумеруются подряд (выпуски Пушкарева и Можайского Вала: ниже 1–662, выше 663–1131).</summary>
+        public const string VolumePrefix = "том";
 
         public static readonly IReadOnlyList<string> Columns = new[] { MaskColumn, ModeColumn, NoteColumn };
 
@@ -140,21 +147,53 @@ namespace VKTools.Core.Spec
                     continue;
                 }
                 bool number;
+                string volume = string.Empty;
                 if (string.Equals(mode, NumberMode, StringComparison.OrdinalIgnoreCase) || string.Equals(mode, "1", StringComparison.Ordinal)) number = true;
                 else if (string.Equals(mode, KeepMode, StringComparison.OrdinalIgnoreCase) || mode.Length == 0) number = false;
+                else if (VolumeOf(mode) is string v)
+                {
+                    number = true;
+                    volume = v;
+                }
                 else
                 {
-                    issues.Add(new ConfigIssue(Severity.Error, file, row.LineNumber, $"«{mode}»: в «Нумерации» — «{NumberMode}» или «{KeepMode}»"));
+                    issues.Add(new ConfigIssue(Severity.Error, file, row.LineNumber, $"«{mode}»: в «Нумерации» — «{NumberMode}», «{VolumePrefix} ВК1» (сквозная по тому) или «{KeepMode}»"));
                     continue;
                 }
-                result.Add(new PositionRule(mask, number, row.LineNumber));
+                result.Add(new PositionRule(mask, number, row.LineNumber, volume));
             }
             return result;
         }
 
+        /// <summary>«том ВК1» → «ВК1»; без имени тома или другой режим — null.</summary>
+        private static string? VolumeOf(string mode)
+        {
+            if (!mode.StartsWith(VolumePrefix, StringComparison.OrdinalIgnoreCase) || mode.Length <= VolumePrefix.Length || !char.IsWhiteSpace(mode[VolumePrefix.Length])) return null;
+            string name = mode.Substring(VolumePrefix.Length).Trim();
+            return name.Length == 0 ? null : name;
+        }
+
+        /// <summary>
+        /// Порядок спецификаций внутри тома: по строкам таблицы; в одной строке (общая маска) — сначала «ниже», потом прочие, потом «выше»,
+        /// затем по имени (по алфавиту «выше» встало бы раньше «ниже»).
+        /// </summary>
+        public static List<string> VolumeOrder(IReadOnlyList<PositionRule> rules, IEnumerable<string> scheduleNames, string volume)
+        {
+            static int Side(string name) => name.IndexOf("ниже", StringComparison.OrdinalIgnoreCase) >= 0 ? 0
+                : name.IndexOf("выше", StringComparison.OrdinalIgnoreCase) >= 0 ? 2 : 1;
+            return scheduleNames
+                .Select(n => (Name: n, Rule: Match(rules, n)))
+                .Where(x => x.Rule != null && SameVolume(x.Rule.Volume, volume))
+                .OrderBy(x => x.Rule!.Line).ThenBy(x => Side(x.Name)).ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
+                .Select(x => x.Name).ToList();
+        }
+
+        public static bool SameVolume(string a, string b) => a.Length > 0 && string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
         /// <summary>
         /// Галка спецификации в окне: убрать строки с её точным именем и, если по оставшимся правилам режим другой, вставить строку
-        /// «имя;с 1» или «имя;не трогать» сразу под заголовком (первой — она главнее масок).
+        /// «имя;с 1» или «имя;не трогать» сразу под заголовком (первой — она главнее масок). Строка с томом остаётся: снятая и
+        /// возвращённая галка не должна терять сквозную нумерацию.
         /// </summary>
         public static string Toggle(string rules, string scheduleName, bool number)
         {
@@ -167,7 +206,8 @@ namespace VKTools.Core.Spec
                 header = lines.FindIndex(l => l.StartsWith(MaskColumn + ";", StringComparison.Ordinal));
             }
             string quoted = (scheduleName.IndexOf(';') >= 0 || scheduleName.IndexOf('"') >= 0) ? "\"" + scheduleName.Replace("\"", "\"\"") + "\"" : scheduleName;
-            lines = lines.Where((l, i) => i <= header || !(l.StartsWith(quoted + ";", StringComparison.Ordinal))).ToList();
+            lines = lines.Where((l, i) => i <= header || !l.StartsWith(quoted + ";", StringComparison.Ordinal)
+                || VolumeOf(l.Substring(quoted.Length + 1).Split(';')[0].Trim()) != null).ToList();
             string rest = string.Join("\n", lines);
             PositionRule? now = Match(ParseRules(rest, new List<ConfigIssue>()), scheduleName);
             bool current = now != null && now.Number;
@@ -235,7 +275,8 @@ namespace VKTools.Core.Spec
         /// <param name="rows">Строки в порядке таблицы (без ключа позиции).</param>
         /// <param name="parentRowOf">Элемент → индекс строки его верхнего родителя в этой спецификации; null — не вложенный или родителя нет.</param>
         /// <param name="subNumbers">true — «через точку» (детали под родителем), false — «по порядку» (детали там, куда их ставит сортировка).</param>
-        public static List<PositionUnit> Layout(IReadOnlyList<PositionRow> rows, Func<long, int?> parentRowOf, bool subNumbers)
+        /// <param name="previous">Последний номер предыдущей спецификации тома; 0 — нумерация с 1.</param>
+        public static List<PositionUnit> Layout(IReadOnlyList<PositionRow> rows, Func<long, int?> parentRowOf, bool subNumbers, int previous = 0)
         {
             // Строка деталей: все элементы вложенные, родители — в других не пропускаемых строках того же блока
             var split = new Dictionary<int, List<(int Parent, long Id)>>();
@@ -277,7 +318,7 @@ namespace VKTools.Core.Spec
             }
 
             var result = new List<PositionUnit>();
-            int n = 0;
+            int n = previous;
             int rank = 0;
             for (int r = 0; r < rows.Count; r++)
             {

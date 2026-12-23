@@ -7,16 +7,18 @@ using VKTools.Core.Text;
 
 namespace VKTools.Core.Spec
 {
-    /// <summary>Строка таблицы «Марки и поставщики»: маска наименования → марка, код изделия, завод. Пустая графа — не трогать.</summary>
+    /// <summary>Строка таблицы «Марки и поставщики»: маска наименования → марка, код изделия, завод, единица, примечание. Пустая графа — не трогать.</summary>
     public sealed class VendorRule
     {
-        public VendorRule(string mask, string mark, string code, string maker, int line)
+        public VendorRule(string mask, string mark, string code, string maker, int line, string unit = "", string note = "")
         {
             Mask = mask;
             Mark = mark;
             Code = code;
             Maker = maker;
             Line = line;
+            Unit = unit;
+            Note = note;
         }
 
         /// <summary>Маска наименования элемента или «Семейство : Тип».</summary>
@@ -28,7 +30,15 @@ namespace VKTools.Core.Spec
 
         public string Maker { get; }
 
+        public string Unit { get; }
+
+        /// <summary>Примечание, которое пишется в спецификацию (колонка «Примечание» таблицы — для себя, она не пишется).</summary>
+        public string Note { get; }
+
         public int Line { get; }
+
+        /// <summary>Строка без значений — исключение: элемент не трогается совсем.</summary>
+        public bool IsException => VendorSettings.Roles.All(r => Value(r).Length == 0);
 
         public bool Matches(string name, string familyType) => MaskText.Matches(Mask, name, familyType);
 
@@ -38,6 +48,8 @@ namespace VKTools.Core.Spec
             ParamRole.Mark => Mark,
             ParamRole.Code => Code,
             ParamRole.Maker => Maker,
+            ParamRole.Unit => Unit,
+            ParamRole.Note => Note,
             _ => string.Empty,
         };
     }
@@ -53,16 +65,21 @@ namespace VKTools.Core.Spec
         public const string MarkColumn = "Марка";
         public const string CodeColumn = "Код изделия";
         public const string MakerColumn = "Завод-изготовитель";
+        public const string UnitColumn = "Единица";
+        public const string SpecNoteColumn = "Примечание в СО";
         public const string NoteColumn = "Примечание";
 
-        public static readonly IReadOnlyList<string> Columns = new[] { MaskColumn, MarkColumn, CodeColumn, MakerColumn, NoteColumn };
+        public static readonly IReadOnlyList<string> Columns = new[] { MaskColumn, MarkColumn, CodeColumn, MakerColumn, UnitColumn, SpecNoteColumn, NoteColumn };
 
-        public static readonly IReadOnlyList<ParamRole> Roles = new[] { ParamRole.Mark, ParamRole.Code, ParamRole.Maker };
+        /// <summary>Колонки 0.18.0: в файлах и таблицах прежних версий их нет — это не ошибка.</summary>
+        public static readonly IReadOnlyList<string> OptionalColumns = new[] { UnitColumn, SpecNoteColumn };
+
+        public static readonly IReadOnlyList<ParamRole> Roles = new[] { ParamRole.Mark, ParamRole.Code, ParamRole.Maker, ParamRole.Unit, ParamRole.Note };
 
         /// <summary>Встроенная таблица пустая: поставщики у каждого объекта свои (вендор-лист), правила — импортом CSV или вручную.</summary>
         public const string DefaultRules =
             "#schema=1\n"
-            + "Маска наименования;Марка;Код изделия;Завод-изготовитель;Примечание\n";
+            + "Маска наименования;Марка;Код изделия;Завод-изготовитель;Единица;Примечание в СО;Примечание\n";
 
         /// <summary>Значение графы «очистить» (например, лишний код изделия из семейства): пишется пустое, даже без «Перезаписывать».</summary>
         public const string ClearToken = "<пусто>";
@@ -72,6 +89,32 @@ namespace VKTools.Core.Spec
         private const string FlagsKey = "vd.flags";
         private const string NameKey = "vd.nameParam";
         private const string RulesKey = "vd.rules";
+        private const string EmptyKey = "vd.empty";
+
+        public const string DefaultEmptyMark = "-";
+        public const string DefaultEmptyCode = "-";
+        public const string DefaultEmptyMaker = "Россия";
+        public const string DefaultEmptyNote = "или аналог";
+
+        /// <summary>
+        /// Заполнять графы, которые остались пустыми после правил (решения по Пушкареву и Можайскому Валу: код «-», завод «Россия»,
+        /// примечание «или аналог»). По умолчанию выключено: на объекте, где пустая графа — сигнал «не заполнено», её видно.
+        /// </summary>
+        public bool FillEmpty { get; set; }
+
+        public string EmptyMark { get; set; } = DefaultEmptyMark;
+
+        public string EmptyCode { get; set; } = DefaultEmptyCode;
+
+        public string EmptyMaker { get; set; } = DefaultEmptyMaker;
+
+        public string EmptyNote { get; set; } = DefaultEmptyNote;
+
+        /// <summary>Приводить единицы к одному написанию («пог.м» → «м», «шт» → «шт.»).</summary>
+        public bool FixUnits { get; set; }
+
+        /// <summary>Завод — только бренд, без ООО/GmbH и страны (решение 2026-12-22).</summary>
+        public bool CleanMakers { get; set; }
 
         /// <summary>Перезаписывать заполненные значения (по умолчанию — только пустые).</summary>
         public bool Overwrite { get; set; }
@@ -85,16 +128,31 @@ namespace VKTools.Core.Spec
 
         public VendorSettings Clone() => (VendorSettings)MemberwiseClone();
 
-        public string Signature() => $"ow={(Overwrite ? 1 : 0)}|{NameParam?.Id}|" + InsulationSettings.Normalize(Rules);
+        private string Flags() => $"ow={(Overwrite ? 1 : 0)};fill={(FillEmpty ? 1 : 0)};unit={(FixUnits ? 1 : 0)};brand={(CleanMakers ? 1 : 0)}";
+
+        private string Empties() => string.Join("\t", new[] { EmptyMark, EmptyCode, EmptyMaker, EmptyNote }.Select(v => (v ?? string.Empty).Replace('\t', ' ').Trim()));
+
+        /// <summary>Чем заполнять пустую графу роли; пусто — не заполнять (единицу плагин не угадывает).</summary>
+        public string EmptyValue(ParamRole role) => !FillEmpty ? string.Empty : (role switch
+        {
+            ParamRole.Mark => EmptyMark,
+            ParamRole.Code => EmptyCode,
+            ParamRole.Maker => EmptyMaker,
+            ParamRole.Note => EmptyNote,
+            _ => string.Empty,
+        }).Trim();
+
+        public string Signature() => $"{Flags()}|{Empties()}|{NameParam?.Id}|" + InsulationSettings.Normalize(Rules);
 
         public void StoreTo(SpecProjectSettings settings, bool isDefault)
         {
             if (isDefault)
             {
-                foreach (string key in new[] { FlagsKey, NameKey, RulesKey }) settings.Set(key, null);
+                foreach (string key in new[] { FlagsKey, NameKey, RulesKey, EmptyKey }) settings.Set(key, null);
                 return;
             }
-            settings.Set(FlagsKey, $"ow={(Overwrite ? 1 : 0)}");
+            settings.Set(FlagsKey, Flags());
+            settings.Set(EmptyKey, Empties() == Default().Empties() ? null : Empties());
             settings.Set(NameKey, NameParam == null ? string.Empty : NameParam.Id + ";" + NameParam.Name);
             settings.Set(RulesKey, InsulationSettings.Normalize(Rules) == InsulationSettings.Normalize(DefaultRules) ? null : Rules);
         }
@@ -104,7 +162,19 @@ namespace VKTools.Core.Spec
         public static VendorSettings? Parse(SpecProjectSettings settings, List<ConfigIssue> issues)
         {
             VendorSettings result = Default();
-            result.Overwrite = (settings.Get(FlagsKey) ?? string.Empty).Split(';').Any(p => p.Trim() == "ow=1");
+            var flags = new HashSet<string>((settings.Get(FlagsKey) ?? string.Empty).Split(';').Select(p => p.Trim()), StringComparer.Ordinal);
+            result.Overwrite = flags.Contains("ow=1");
+            result.FillEmpty = flags.Contains("fill=1");
+            result.FixUnits = flags.Contains("unit=1");
+            result.CleanMakers = flags.Contains("brand=1");
+            string[]? empties = settings.Get(EmptyKey)?.Split('\t');
+            if (empties != null && empties.Length == 4)
+            {
+                result.EmptyMark = empties[0];
+                result.EmptyCode = empties[1];
+                result.EmptyMaker = empties[2];
+                result.EmptyNote = empties[3];
+            }
             bool ok = true;
             string? name = settings.Get(NameKey);
             if (name != null) result.NameParam = StoredKey.Parse(name, "настройка проекта: марки и поставщики", "параметр наименования", issues, ref ok);
@@ -123,7 +193,7 @@ namespace VKTools.Core.Spec
             return ok ? result : null;
         }
 
-        /// <summary>Разбор таблицы «Правила». Ошибки — с номером строки. Строка без марки, кода и завода — исключение (элемент не трогается).</summary>
+        /// <summary>Разбор таблицы «Правила». Ошибки — с номером строки. Строка без значений — исключение (элемент не трогается).</summary>
         public static List<VendorRule> ParseRules(string text, List<ConfigIssue> issues)
         {
             const string file = "таблица «Марки и поставщики»";
@@ -156,7 +226,7 @@ namespace VKTools.Core.Spec
                     continue;
                 }
                 string Cell(string column) => table.HasColumn(column) ? row.Get(column).Trim() : string.Empty;
-                result.Add(new VendorRule(mask, Cell(MarkColumn), Cell(CodeColumn), Cell(MakerColumn), row.LineNumber));
+                result.Add(new VendorRule(mask, Cell(MarkColumn), Cell(CodeColumn), Cell(MakerColumn), row.LineNumber, Cell(UnitColumn), Cell(SpecNoteColumn)));
             }
             return result;
         }
@@ -164,5 +234,31 @@ namespace VKTools.Core.Spec
         /// <summary>Первое подходящее правило сверху.</summary>
         public static VendorRule? Match(IEnumerable<VendorRule> rules, string name, string familyType) =>
             rules.FirstOrDefault(r => r.Matches(name, familyType));
+
+        /// <summary>
+        /// Каким должно стать значение графы. Порядок: правило таблицы → заполнитель пустой графы → единое написание (единица, бренд).
+        /// Заполнитель («-», «Россия», «или аналог») считается пустым местом: правило, добавленное позже, его заменит без «Перезаписывать».
+        /// </summary>
+        /// <param name="current">Значение сейчас (без пробелов по краям).</param>
+        /// <param name="kept">true — правило есть, но графа уже заполнена и оставлена как есть.</param>
+        public string Decide(ParamRole role, VendorRule? rule, string current, out bool kept)
+        {
+            kept = false;
+            if (rule != null && rule.IsException) return current;
+            string empty = EmptyValue(role);
+            string wanted = rule?.Value(role) ?? string.Empty;
+            string result = current;
+            if (IsClear(wanted)) result = string.Empty;
+            else if (wanted.Length > 0)
+            {
+                bool free = current.Length == 0 || (empty.Length > 0 && string.Equals(current, empty, StringComparison.Ordinal));
+                if (free || Overwrite) result = wanted;
+                else kept = !string.Equals(current, wanted, StringComparison.Ordinal);
+            }
+            if (result.Length == 0) result = empty;
+            if (role == ParamRole.Unit && FixUnits) result = VendorText.Unit(result);
+            if (role == ParamRole.Maker && CleanMakers) result = VendorText.Brand(result);
+            return result;
+        }
     }
 }

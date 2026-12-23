@@ -53,13 +53,16 @@ namespace VKTools.Revit.UI
         private readonly string _fileName;
         private readonly string _documentTitle;
         private readonly IReadOnlyList<string> _required;
+        private readonly IReadOnlyList<string> _optional;
         private bool _loading;
 
         /// <param name="fileName">Имя файла папки отдела (calc_resources.csv) — для экспорта и подсказок.</param>
         /// <param name="required">Колонки, которые нельзя удалить.</param>
+        /// <param name="optional">Колонки из <paramref name="required"/>, которых может не быть в файле прежней версии: импорт добавит их пустыми.</param>
         /// <param name="allowColumns">Можно добавлять свои колонки (ресурсы: параметры позиции после «Основание»).</param>
-        public CsvGridPanel(string fileName, string documentTitle, string help, IReadOnlyList<string> required, bool allowColumns)
+        public CsvGridPanel(string fileName, string documentTitle, string help, IReadOnlyList<string> required, bool allowColumns, IReadOnlyList<string>? optional = null)
         {
+            _optional = optional ?? Array.Empty<string>();
             _fileName = fileName;
             _documentTitle = documentTitle;
             _required = required;
@@ -302,7 +305,7 @@ namespace VKTools.Revit.UI
             {
                 string text = TextFileReader.ReadAllText(dialog.FileName, out _);
                 CsvTable csv = CsvTable.Parse(text.TrimStart('﻿'));
-                List<string> missing = _required.Where(r => !csv.HasColumn(r)).ToList();
+                List<string> missing = _required.Where(r => !csv.HasColumn(r) && !_optional.Contains(r, StringComparer.Ordinal)).ToList();
                 if (csv.Columns.Count == 0 || missing.Count > 0)
                 {
                     MessageBox.Show(Window.GetWindow(this), "Файл не загружен: " + (csv.Columns.Count == 0 ? "таблица не прочитана." : "нет колонок " + string.Join(", ", missing) + "."),
