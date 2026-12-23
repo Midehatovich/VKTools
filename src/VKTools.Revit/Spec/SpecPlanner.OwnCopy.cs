@@ -96,16 +96,16 @@ namespace VKTools.Revit.Spec
                     // (опечатки семейств исправлены в Р_) не затираются; новые элементы заполняются из ADSK_
                     if (HasOwnValue(target)) { Skipped("Р_ уже заполнено — копируется только в пустые"); continue; }
                     ParameterRef adsk = ParamProfile.Adsk(role);
-                    ParamKey sourceKey = ParamKey.Shared(adsk.Name, adsk.Guid);
-                    Parameter? source = _access.Find(e, sourceKey);
-                    string from = "экземпляр";
-                    if (source == null || !source.HasValue || IsBlank(source))
+                    (Parameter? source, string from) = AdskSource(e, type, adsk);
+                    // Числовая масса не задана или 0 — у части семейств она есть только текстом
+                    if (role == ParamRole.Mass && !HasNonZero(source))
                     {
-                        Parameter? typeSource = type != null ? _access.Find(type, sourceKey) : null;
-                        if (typeSource != null && typeSource.HasValue && !IsBlank(typeSource))
+                        (Parameter? text, string textFrom) = AdskSource(e, type, ParamProfile.AdskMassText);
+                        if (text != null && text.StorageType == StorageType.String && !IsBlank(text) && IsNumber(text.AsString()))
                         {
-                            source = typeSource;
-                            from = "тип";
+                            adsk = ParamProfile.AdskMassText;
+                            source = text;
+                            from = textFrom;
                         }
                     }
                     ParamValue? value = Convert(source, target, role, out string? problem);
@@ -148,6 +148,26 @@ namespace VKTools.Revit.Spec
                     .Action = "Нажмите «Применить»: плагин сам добавит свои параметры в проект (или Управление → Параметры проекта).";
             }
         }
+
+        /// <summary>ADSK_ элемента: экземпляр, а если пуст — тип.</summary>
+        private (Parameter? Source, string From) AdskSource(Element e, Element? type, ParameterRef adsk)
+        {
+            ParamKey key = ParamKey.Shared(adsk.Name, adsk.Guid);
+            Parameter? source = _access.Find(e, key);
+            if (source != null && source.HasValue && !IsBlank(source)) return (source, "экземпляр");
+            Parameter? typeSource = type != null ? _access.Find(type, key) : null;
+            return typeSource != null && typeSource.HasValue && !IsBlank(typeSource) ? (typeSource, "тип") : (source, "экземпляр");
+        }
+
+        private static bool HasNonZero(Parameter? p) => p != null && p.HasValue && p.StorageType switch
+        {
+            StorageType.Double => Math.Abs(p.AsDouble()) > 1e-9,
+            StorageType.Integer => p.AsInteger() != 0,
+            _ => !IsBlank(p),
+        };
+
+        private static bool IsNumber(string? text) =>
+            double.TryParse((text ?? string.Empty).Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out _);
 
         /// <summary>Р_ уже заполнено: текст непустой, число задано (в том числе 0 — «любой 0 намеренно», решение 2026-12-02).</summary>
         private static bool HasOwnValue(Parameter p) => p.StorageType switch

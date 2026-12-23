@@ -77,6 +77,21 @@ namespace VKTools.Core.Schedules
         public string Size { get; set; } = string.Empty;
 
         public string System { get; set; } = string.Empty;
+
+        /// <summary>Место в модели, мм: концы трубы или углы габарита (6 чисел); null — не читалось, дубли не ищутся.</summary>
+        public IReadOnlyList<double>? Place { get; set; }
+
+        /// <summary>Родитель вложенного (0 — сам по себе): одинаковые детали одного семейства задуманы автором семейства.</summary>
+        public long Parent { get; set; }
+
+        /// <summary>Наименование и код: «Р_» и ADSK_ этого элемента (набор «Р_»); пусто — не читалось.</summary>
+        public string OwnName { get; set; } = string.Empty;
+
+        public string AdskName { get; set; } = string.Empty;
+
+        public string OwnCode { get; set; } = string.Empty;
+
+        public string AdskCode { get; set; } = string.Empty;
     }
 
     public sealed class AuditSchedule
@@ -128,7 +143,12 @@ namespace VKTools.Core.Schedules
         public const string FamilyText = "Текст из таблицы семейства";
         public const string Outside = "Вне спецификаций";
         public const string Twice = "В нескольких спецификациях";
+        public const string Duplicates = "Дубли в одной точке";
+        public const string Stale = "«Р_» от другого типоразмера";
         public const string Summary = "Итог";
+
+        /// <summary>Допуск совпадения места дублей, мм.</summary>
+        private const double DuplicateTolerance = 10;
 
         private const int MaxListed = 6;
 
@@ -181,6 +201,8 @@ namespace VKTools.Core.Schedules
             }
             CheckVolumes(checkedSchedules, findings);
             CheckTwice(checkedSchedules, findings);
+            CheckDuplicates(checkedSchedules, findings);
+            CheckStale(checkedSchedules, findings);
             if (outside != null) CheckOutside(outside, findings);
             int elements = checkedSchedules.SelectMany(s => s.Elements).Select(e => e.Id).Distinct().Count();
             findings.Add(new CheckFinding(Summary, Severity.Info,
@@ -738,6 +760,111 @@ namespace VKTools.Core.Schedules
                 findings.Add(finding);
             }
         }
+
+        /// <summary>
+        /// Два одинаковых элемента в одном месте — в спецификации лишнее количество. На «Можайском Вале» так нашлись 118 лишних хомутов SML:
+        /// вложенный хомут был включён у обеих деталей стыка. Элементы с количеством 0 (фланец, оставленный ради трубы) не считаются.
+        /// </summary>
+        private static void CheckDuplicates(IReadOnlyList<AuditSchedule> schedules, List<CheckFinding> findings)
+        {
+            var elements = new Dictionary<long, AuditElement>();
+            foreach (AuditSchedule schedule in schedules)
+            {
+                int qty = Index(schedule, AuditRole.Quantity);
+                foreach (AuditElement e in schedule.Elements)
+                {
+                    if (e.Place == null || e.Place.Count != 6 || (qty >= 0 && Math.Abs(Number(e, qty)) < 1e-9)) continue;
+                    elements[e.Id] = e;
+                }
+            }
+            foreach (var group in elements.Values.GroupBy(e => (e.Category, e.Family, e.Type, e.Size)))
+            {
+                List<AuditElement> sorted = group.OrderBy(e => e.Place![0]).ThenBy(e => e.Id).ToList();
+                var extra = new List<AuditElement>();
+                var taken = new HashSet<long>();
+                var kept = new List<AuditElement>();
+                for (int i = 0; i < sorted.Count; i++)
+                {
+                    if (taken.Contains(sorted[i].Id)) continue;
+                    bool pair = false;
+                    for (int j = i + 1; j < sorted.Count && sorted[j].Place![0] - sorted[i].Place![0] <= DuplicateTolerance; j++)
+                    {
+                        if (taken.Contains(sorted[j].Id) || !SamePlace(sorted[i], sorted[j])) continue;
+                        if (sorted[i].Parent != 0 && sorted[i].Parent == sorted[j].Parent) continue;
+                        taken.Add(sorted[j].Id);
+                        extra.Add(sorted[j]);
+                        pair = true;
+                    }
+                    if (pair) kept.Add(sorted[i]);
+                }
+                if (extra.Count == 0) continue;
+                bool nested = extra.Any(e => e.Parent != 0);
+                var finding = new CheckFinding(Duplicates, Severity.Warning,
+                    $"{extra.Count} лишн. эл. «{group.Key.Family}: {group.Key.Type}» стоят в той же точке, что такие же ({kept.Count} мест)")
+                {
+                    Current = "id " + string.Join(", ", kept.Take(MaxListed).Select(e => e.Id)) + (kept.Count > MaxListed ? "…" : string.Empty) + " — под ними лежат лишние",
+                    Expected = "один элемент в одном месте",
+                    Action = nested
+                        ? "Вложенная деталь включена у обоих соседних элементов (хомут, крепёж стыка): выключите её галкой у одного из них. «Выделить» показывает лишние."
+                        : "Проверьте выделенные элементы и удалите копии: в спецификации количество завышено. Если это не дубль, ничего делать не нужно.",
+                };
+                Attach(finding, extra);
+                findings.Add(finding);
+            }
+        }
+
+        private static bool SamePlace(AuditElement a, AuditElement b)
+        {
+            for (int i = 0; i < 6; i++)
+            {
+                if (Math.Abs(a.Place![i] - b.Place![i]) > DuplicateTolerance) return false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// «Р_» копируется только в пустые, поэтому после смены типа элемент остаётся со старым наименованием. Просто «Р_ ≠ ADSK_» — норма
+        /// (имена труб, правила, ручная правка); подозрительно, когда «Р_» слово в слово как ADSK_ другого типоразмера модели.
+        /// </summary>
+        private static void CheckStale(IReadOnlyList<AuditSchedule> schedules, List<CheckFinding> findings)
+        {
+            var elements = new Dictionary<long, AuditElement>();
+            foreach (AuditElement e in schedules.SelectMany(s => s.Elements)) elements[e.Id] = e;
+            int differ = elements.Values.Count(e => Differs(e.OwnName, e.AdskName) || Differs(e.OwnCode, e.AdskCode));
+            foreach ((string what, Func<AuditElement, string> own, Func<AuditElement, string> adsk) in new (string, Func<AuditElement, string>, Func<AuditElement, string>)[]
+                { ("Наименование", e => e.OwnName, e => e.AdskName), ("Код изделия", e => e.OwnCode, e => e.AdskCode) })
+            {
+                var source = new Dictionary<string, AuditElement>(StringComparer.Ordinal);
+                foreach (AuditElement e in elements.Values)
+                {
+                    string value = adsk(e);
+                    if (!IsBlank(value) && !source.ContainsKey(value)) source[value] = e;
+                }
+                var stale = elements.Values.Where(e => Differs(own(e), adsk(e)) && source.TryGetValue(own(e), out AuditElement? other) && !SameTypeSize(e, other));
+                foreach (var group in stale.GroupBy(e => (e.Family, e.Type, e.Size, Own: own(e), Adsk: adsk(e))).OrderByDescending(g => g.Count()))
+                {
+                    AuditElement other = source[group.Key.Own];
+                    var finding = new CheckFinding(Stale, Severity.Warning,
+                        $"{group.Count()} эл. «{group.Key.Family}: {group.Key.Type}»: «Р_{what}» как у другого типоразмера («{other.Family}: {other.Type}»" + (other.Size.Length > 0 ? $", {other.Size}" : string.Empty) + ")")
+                    {
+                        Current = "Р_: " + Shorten(group.Key.Own, 90),
+                        Expected = "ADSK_: " + Shorten(group.Key.Adsk, 90),
+                        Action = $"Похоже, тип сменили после заполнения «Р_». Очистите «Р_{what}» у выделенных и запустите «Система и этаж» — значение возьмётся из ADSK_. Если так задумано, оставьте.",
+                    };
+                    Attach(finding, group);
+                    findings.Add(finding);
+                }
+            }
+            if (differ > 0)
+            {
+                findings.Add(new CheckFinding(Stale, Severity.Info,
+                    $"Наименование или код в «Р_» отличается от ADSK_ у {differ} эл. — это норма для имён труб, правил и ручной правки; подозрительные перечислены отдельно."));
+            }
+        }
+
+        private static bool Differs(string own, string adsk) => !IsBlank(own) && !IsBlank(adsk) && !string.Equals(own, adsk, StringComparison.Ordinal);
+
+        private static bool SameTypeSize(AuditElement a, AuditElement b) => a.Family == b.Family && a.Type == b.Type && a.Size == b.Size;
 
         private static void CheckOutside(IReadOnlyList<AuditElement> outside, List<CheckFinding> findings)
         {

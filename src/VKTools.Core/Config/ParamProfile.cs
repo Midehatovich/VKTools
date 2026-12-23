@@ -156,6 +156,12 @@ namespace VKTools.Core.Config
             [ParamRole.Zone] = new ParameterRef(ZoneName, ZoneGuid),
         };
 
+        /// <summary>
+        /// Масса текстом: семейства, у которых числовая ADSK_Масса пустая (водосчётчики Пушкарева), а в выпущенных СО графа показывает
+        /// этот параметр. Запасной источник для «Р_Масса».
+        /// </summary>
+        public static readonly ParameterRef AdskMassText = new ParameterRef("ADSK_Масса_Текст", new Guid("a8832df7-0302-4a63-a6e1-47a01632b987"));
+
         /// <summary>Роли, значения которых «Система и этаж» копирует из ADSK_* (остальные считает плагин).</summary>
         public static readonly IReadOnlyList<ParamRole> CopiedRoles = new[]
         {
