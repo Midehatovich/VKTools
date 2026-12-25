@@ -17,7 +17,7 @@ namespace VKTools.Core.Schedules
         // D/Д и N/y/у: кириллица и латиница вперемешку; второй размер — через x (лат.), х (кир.) или ×
         private static readonly Regex Nominal = new Regex(@"(?<![A-Za-zА-Яа-яЁё])(?:DN|[DДд][yуYУ])\s*=?\s*(\d+)(?:\s*[xхXХ×]\s*(\d+))?", RegexOptions.CultureInvariant);
 
-        private static readonly Regex Standard = new Regex(@"ГОСТ[\s_]*(?:Р[\s_]*)?(\d{3,5})", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+        private static readonly Regex Standard = new Regex(@"ГОСТ[\s_]*(?:Р[\s_]*)?(\d{3,5})(?:-(\d{1,2})(?=-\d))?", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
         /// <summary>
         /// Что расходится: «угол», «Ду», «угол и Ду» или пусто. Нет чисел в одном из имён или одно подробнее другого
@@ -31,8 +31,19 @@ namespace VKTools.Core.Schedules
             return string.Join(" и ", parts);
         }
 
-        /// <summary>Номера ГОСТ: «ГОСТ 8948-75», «…_ГОСТ8948-9-75» → 8948.</summary>
-        public static HashSet<string> Standards(string text) => new HashSet<string>(Standard.Matches(text ?? string.Empty).Cast<Match>().Select(m => m.Groups[1].Value));
+        /// <summary>Номера ГОСТ: «ГОСТ 8948-75» → 8948; «…_ГОСТ8948-9-75» — два стандарта одного года, 8948 и 8949.</summary>
+        public static HashSet<string> Standards(string text)
+        {
+            var result = new HashSet<string>();
+            foreach (Match m in Standard.Matches(text ?? string.Empty))
+            {
+                string number = m.Groups[1].Value;
+                string tail = m.Groups[2].Value;
+                result.Add(number);
+                if (tail.Length > 0) result.Add(number.Substring(0, number.Length - tail.Length) + tail);
+            }
+            return result;
+        }
 
         private static HashSet<string> Angles(string text) => new HashSet<string>(Angle.Matches(text ?? string.Empty).Cast<Match>()
             .Select(m => double.Parse(m.Groups[1].Value.Replace(',', '.'), CultureInfo.InvariantCulture).ToString("0.##", CultureInfo.InvariantCulture)));

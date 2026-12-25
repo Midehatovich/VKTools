@@ -124,10 +124,11 @@ namespace VKTools.Core.Spec
             List<int> wall = own.Where(i => gaps[i] <= touch).ToList();
             if (wall.Count > 0) return wall.OrderBy(i => gaps[i]).First();
 
-            // Под потолком и в приямке — тоже сначала строго в контуре, потом у стены
+            // Под потолком и в приямке — сначала строго в контуре. У стены — только под потолком: деталь под перекрытием у стены
+            // нижнего помещения иначе уходила в «приямок» прихожей этажом выше (0.19.5)
             foreach (double limit in new[] { 0, touch })
             {
-                List<int> hits = all.Where(i => gaps[i] <= limit && !(z > rooms[i].ZMax && own.Any(n => gaps[n] <= side && rooms[n].ZMin >= rooms[i].ZMax - FloorTolerance))).ToList();
+                List<int> hits = all.Where(i => gaps[i] <= limit && (limit <= 0 || z >= rooms[i].ZMin) && !(z > rooms[i].ZMax && own.Any(n => gaps[n] <= side && rooms[n].ZMin >= rooms[i].ZMax - FloorTolerance))).ToList();
                 int index = PickByHeight(hits.Select(i => (rooms[i].ZMin, rooms[i].ZMax)).ToList(), z, ceilingZone, pitZone);
                 if (index >= 0) return hits[index];
             }

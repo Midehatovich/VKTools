@@ -30,7 +30,9 @@ namespace VKTools.Core.Tests
         public void Угол_и_Ду(string own, string adsk, string expected) => Assert.Equal(expected, NameNumbers.Conflict(own, adsk));
 
         [Theory]
-        [InlineData("ADSK_ЧугунРезьба_Тройник_ГОСТ8948-9-75", "8948")]
+        [InlineData("ADSK_ЧугунРезьба_Тройник_ГОСТ8948-9-75", "8948,8949")]
+        [InlineData("ГОСТ 8949-75*", "8949")]
+        [InlineData("ADSK_Отвод_ГОСТ17375-2001", "17375")]
         [InlineData("ГОСТ 8948-75", "8948")]
         [InlineData("ГОСТ Р 52134-2013", "52134")]
         [InlineData("DIN EN 877", "")]
@@ -71,9 +73,17 @@ namespace VKTools.Core.Tests
         public void ГОСТ_марки_сверяется_с_именем_семейства()
         {
             const string Family = "ADSK_ЧугунРезьба_Тройник_ГОСТ8948-9-75";
-            CheckFinding f = Assert.Single(Run(new[] { El(1, Family, "Т", "Т", "ГОСТ 6948-75"), El(2, Family, "Т", "Т", "ГОСТ 8948-75"), El(3, Family, "Т", "Т") }),
+            CheckFinding f = Assert.Single(Run(new[] { El(1, Family, "Т", "Т", "ГОСТ 6948-75"), El(2, Family, "Т", "Т", "ГОСТ 8948-75"), El(3, Family, "Т", "Т"), El(4, Family, "Т", "Т", "ГОСТ 8949-75*") }),
                 x => x.Check == ScheduleAudit.Standards);
             Assert.Equal(new long[] { 1 }, f.RelatedElementIds);
+        }
+
+        [Fact]
+        public void Расчётные_позиции_одного_типа_с_разными_именами_не_замечание()
+        {
+            const string Service = "_SYS_SpecCalcItem";
+            Assert.DoesNotContain(Run(new[] { El(1, Service, "Грунтовка", ""), El(2, Service, "Эмаль", "") }), x => x.Check == ScheduleAudit.NameSplit);
+            Assert.Contains(Run(new[] { El(1, "Отвод", "Грунтовка", ""), El(2, "Отвод", "Эмаль", "") }), x => x.Check == ScheduleAudit.NameSplit);
         }
 
         [Fact]

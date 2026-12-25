@@ -130,18 +130,20 @@ namespace VKTools.Revit.Calc
                     foreach (string field in visible)
                     {
                         if (!(Value(first, field) is ParamValue shownValue) || extras.Any(e => e.Key == field) || copy.ContainsKey(field)) continue;
-                        if (shownValue.Kind == ParamValueKind.Text)
-                        {
-                            extras.Add(new KeyValuePair<string, string>(field, CalcParams.Display(shownValue)));
-                            continue;
-                        }
-                        // Число (ADSK_Масса): копией в экземпляр позиции, если параметр у неё есть; в тип числом не пишется
-                        bool numberTypeBound = (bindings.TryGetValue(field, out var fieldBindings) && fieldBindings.Count == 1 && fieldBindings[0].Binding is TypeBinding)
+                        // Копией в экземпляр позиции, если параметр у неё есть. В ресурс нельзя: он один на одинаковые строки разных спецификаций,
+                        // и запас «ВК2 ниже» получал Р_Позиция из «ВК2 выше» (0.19.5, Пушкарев)
+                        bool typeBound = (bindings.TryGetValue(field, out var fieldBindings) && fieldBindings.Count == 1 && fieldBindings[0].Binding is TypeBinding)
                             || CalcParams.Has(baseSymbol, field);
                         bool onItem = bindings.TryGetValue(field, out var itemBindings) && itemBindings.Any(b => b.Binding is InstanceBinding
                             && b.Binding.Categories.Cast<Category>().Any(c => c.Id.ToLong() == (long)BuiltInCategory.OST_GenericModel));
-                        if (numberTypeBound || !onItem)
+                        if (typeBound || !onItem)
                         {
+                            if (shownValue.Kind == ParamValueKind.Text)
+                            {
+                                extras.Add(new KeyValuePair<string, string>(field, CalcParams.Display(shownValue)));
+                                continue;
+                            }
+                            // В тип числом не пишется
                             missingOptional.Add(field);
                             continue;
                         }

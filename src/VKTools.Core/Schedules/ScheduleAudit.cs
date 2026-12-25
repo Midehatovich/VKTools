@@ -257,6 +257,9 @@ namespace VKTools.Core.Schedules
             return text.Skip(space + 1).All(char.IsDigit) ? text.Substring(0, space).TrimEnd() : text;
         }
 
+        /// <summary>Расчётная позиция плагина (_SYS_SpecCalcItem): один типоразмер на разные материалы — так задумано.</summary>
+        private static bool IsService(AuditElement e) => e.Family.StartsWith("_SYS_", StringComparison.Ordinal);
+
         public static bool IsExcludedName(string name) => name.StartsWith("!", StringComparison.Ordinal);
 
         /// <summary>
@@ -452,7 +455,7 @@ namespace VKTools.Core.Schedules
         {
             int nameIdx = Index(schedule, AuditRole.Name);
             if (nameIdx < 0 || schedule.Fields[nameIdx].Hidden) return;
-            var byType = schedule.Elements.Where(e => e.Family.Length > 0 || e.Type.Length > 0)
+            var byType = schedule.Elements.Where(e => (e.Family.Length > 0 || e.Type.Length > 0) && !IsService(e))
                 .GroupBy(e => (e.Family, e.Type, e.Size));
             foreach (var group in byType)
             {

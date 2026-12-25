@@ -95,6 +95,15 @@ namespace VKTools.Core.Tests
             Assert.Equal(expected, RoomGeometry.Find(rooms, x, 2, z, 0.05, 1.5, 1.0, 1.0));
         }
 
+        [Theory]
+        [InlineData(1.0, 0)]      // под перекрытием своего тамбура
+        [InlineData(-0.02, -1)]   // у стены прихожей 2 этажа, но под её полом — не «приямок»
+        public void Деталь_под_перекрытием_у_стены_не_уходит_этажом_выше(double x, int expected)
+        {
+            var rooms = new[] { Room(0.5, 5, 0, 3.4), Room(0, 5, 4.8, 7.5) };
+            Assert.Equal(expected, RoomGeometry.Find(rooms, x, 2, 3.93, 0.05, 1.5, 1.0, 1.0));
+        }
+
         [Fact]
         public void Под_низким_потолком_рядом_с_высоким_коридором_помещение_то_же()
         {
