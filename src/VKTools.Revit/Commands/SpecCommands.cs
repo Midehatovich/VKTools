@@ -98,10 +98,12 @@ namespace VKTools.Revit.Commands
                 var timings = new OperationTimings { Trace = line => Host.Log.Info("  этап " + line) };
                 (SpecOptions options, SpecDefaults defaults) = SpecSettingsLoader.Load(doc, module);
                 string? parameterNote = null;
+                bool parametersAdded = false;
                 // Свой набор «Р_»: параметры нужны всем модулям; набор ADSK — только «VK_Сокращение системы» для «Системы и этажа»
                 if (Core.Config.ParamProfile.IsOwn || module == SpecModule.Positions || (module == SpecModule.SystemFloor && options.SystemFloor.NeedsVkParameters))
                 {
                     string? refused = VkParameters.Ensure(doc, app.Application, out parameterNote);
+                    parametersAdded = refused == null && parameterNote != null;
                     if (refused != null)
                     {
                         // Окно открывается командой только для чтения: параметры (и перевод «Р_» 0.14 → 0.15) добавятся при «Применить»
@@ -118,6 +120,7 @@ namespace VKTools.Revit.Commands
                     plan = SpecPlanner.Build(doc, options, defaults, scope, progress, timings);
                 }
                 if (parameterNote != null) plan.Notes.Insert(0, parameterNote);
+                plan.ParametersAdded = parametersAdded;
                 SpecParamsHandler.LogPlan(doc, plan, timings);
                 SpecParamsHost.Show(app, doc, options, defaults, plan, scope, scopeLabel);
                 return Result.Succeeded;

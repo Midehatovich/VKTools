@@ -215,6 +215,9 @@ namespace VKTools.Core.Spec
         /// <summary>Строки сводки по модулю: «родителей с вложенными: 120» и т. п.</summary>
         public List<string> Notes { get; } = new List<string>();
 
+        /// <summary>Открытие окна добавило в проект свои параметры «Р_» (пустые): «Модель не изменялась» было бы неправдой.</summary>
+        public bool ParametersAdded { get; set; }
+
         /// <summary>Правила отдела недоступны или с ошибками: запись запрещена (REQ-CFG-003).</summary>
         public string? WriteBlockedReason { get; set; }
 

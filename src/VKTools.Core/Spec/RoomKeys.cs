@@ -58,6 +58,9 @@ namespace VKTools.Core.Spec
     /// <summary>Плоская геометрия помещений: точка в контурах (чёт-нечет: внешний контур и отверстия колонн).</summary>
     public static class RoomGeometry
     {
+        /// <summary>Допуск отметки пола, футы (~15 мм): прибор стоит ровно на полу, а низ помещения в модели АР на доли миллиметра выше.</summary>
+        public const double FloorTolerance = 0.05;
+
         public static bool Contains(IEnumerable<IReadOnlyList<(double X, double Y)>> loops, double x, double y)
         {
             bool inside = false;
@@ -72,6 +75,64 @@ namespace VKTools.Core.Spec
                 }
             }
             return inside;
+        }
+
+        /// <summary>Расстояние от точки до ближайшей линии контуров.</summary>
+        public static double Distance(IEnumerable<IReadOnlyList<(double X, double Y)>> loops, double x, double y)
+        {
+            double best = double.MaxValue;
+            foreach (IReadOnlyList<(double X, double Y)> loop in loops)
+            {
+                int n = loop.Count;
+                for (int i = 0, j = n - 1; i < n; j = i++)
+                {
+                    double dx = loop[i].X - loop[j].X;
+                    double dy = loop[i].Y - loop[j].Y;
+                    double length = (dx * dx) + (dy * dy);
+                    double t = length < 1e-12 ? 0 : Math.Max(0, Math.Min(1, (((x - loop[j].X) * dx) + ((y - loop[j].Y) * dy)) / length));
+                    double ex = x - loop[j].X - (t * dx);
+                    double ey = y - loop[j].Y - (t * dy);
+                    best = Math.Min(best, Math.Sqrt((ex * ex) + (ey * ey)));
+                }
+            }
+            return best;
+        }
+
+        /// <summary>
+        /// Помещение точки (0.19.3), индекс или −1. Сначала — внутри контура и высоты; затем — на своей высоте у самой стены, до
+        /// <paramref name="touch"/> от контура (прибор и подводка у стены стоят на 10–20 мм за чистовой отделкой); и только потом — под или над
+        /// помещением. Иначе прибор санузла Пушкарева попадал в ИТП этажом ниже: его зона под перекрытием доходит выше пола санузла.
+        /// Зона под перекрытием кончается у пола следующего этажа (0.19.4): если до <paramref name="side"/> в плане есть помещение, чей пол выше
+        /// этого потолка и не выше точки, точка — на его этаже (трубы в стене санузла), а не под потолком нижнего помещения.
+        /// Прибор, стоящий ровно на полу, — в помещении: отметка пола берётся с допуском <see cref="FloorTolerance"/>.
+        /// </summary>
+        public static int Find(IReadOnlyList<(IReadOnlyList<IReadOnlyList<(double X, double Y)>> Loops, double ZMin, double ZMax)> rooms,
+            double x, double y, double z, double touch, double ceilingZone, double pitZone, double side)
+        {
+            // Расстояние в плане: 0 — внутри контура
+            double[] gaps = rooms.Select(r => Contains(r.Loops, x, y) ? 0 : Distance(r.Loops, x, y)).ToArray();
+            bool OnFloor(int i) => z >= rooms[i].ZMin - FloorTolerance && z <= rooms[i].ZMax;
+            List<int> all = Enumerable.Range(0, rooms.Count).ToList();
+            List<int> own = all.Where(OnFloor).ToList();
+
+            List<int> inside = own.Where(i => gaps[i] <= 0).ToList();
+            if (inside.Count > 0)
+            {
+                // На стыке двух этажей помещение, где точка строго внутри, важнее попавшего по допуску; дальше — меньшее по высоте
+                return inside.OrderBy(i => z >= rooms[i].ZMin ? 0 : 1).ThenBy(i => rooms[i].ZMax - rooms[i].ZMin).First();
+            }
+            List<int> wall = own.Where(i => gaps[i] <= touch).ToList();
+            if (wall.Count > 0) return wall.OrderBy(i => gaps[i]).First();
+
+            // Под потолком и в приямке — сначала строго в контуре. У стены — только под потолком: деталь под перекрытием у стены
+            // нижнего помещения иначе уходила в «приямок» прихожей этажом выше (0.19.5)
+            foreach (double limit in new[] { 0, touch })
+            {
+                List<int> hits = all.Where(i => gaps[i] <= limit && (limit <= 0 || z >= rooms[i].ZMin) && !(z > rooms[i].ZMax && own.Any(n => gaps[n] <= side && rooms[n].ZMin >= rooms[i].ZMax - FloorTolerance))).ToList();
+                int index = PickByHeight(hits.Select(i => (rooms[i].ZMin, rooms[i].ZMax)).ToList(), z, ceilingZone, pitZone);
+                if (index >= 0) return hits[index];
+            }
+            return -1;
         }
 
         /// <summary>

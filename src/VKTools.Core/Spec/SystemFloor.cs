@@ -35,6 +35,9 @@ namespace VKTools.Core.Spec
 
         /// <summary>Своя разметка: любой текстовый параметр элемента (экземпляра, иначе типа), например ADSK_Группирование.</summary>
         Param,
+
+        /// <summary>Реальная отметка элемента: ниже или выше границы (0.19.0). На Пушкареве 33 крана 2–8 этажей висели на уровне −1.</summary>
+        Elevation,
     }
 
     /// <summary>
@@ -79,6 +82,18 @@ namespace VKTools.Core.Spec
         public bool WriteFloor { get; set; } = true;
 
         /// <summary>
+        /// Заполненный этаж не перезаписывать именем уровня (0.19.1). На Пушкареве этаж выверен по реальной отметке, а уровень у 905 элементов
+        /// другой: перезапись перекинула бы их между «ниже» и «выше». Умолчание — да для «Р_», нет для ADSK_ (как раньше).
+        /// </summary>
+        public bool KeepFloor { get; set; } = ParamProfile.IsOwn;
+
+        /// <summary>
+        /// Заполненную систему не перезаписывать сокращением из модели (0.19.2): на Пушкареве раздел «К4» выпущен, а тип системы у него К4.1.
+        /// По умолчанию нет: после переименования системы «Р_» обычно должен обновиться.
+        /// </summary>
+        public bool KeepSystem { get; set; }
+
+        /// <summary>
         /// «Р_Номер помещения» по помещениям АР (модель и загруженные связи), 0.16.0: для спецификации по помещению (насосная).
         /// Помещений нет нигде — ничего не пишется.
         /// </summary>
@@ -92,6 +107,32 @@ namespace VKTools.Core.Spec
 
         /// <summary>Параметр-источник при <see cref="ZoneSource.Param"/>.</summary>
         public ParamKey? ZoneParam { get; set; }
+
+        public const string DefaultZoneBelow = "Ниже 0,000";
+        public const string DefaultZoneAbove = "Выше 0,000";
+
+        /// <summary>Граница при <see cref="ZoneSource.Elevation"/>, метры от базовой точки проекта (отметка 0,000 на разрезах).</summary>
+        public double ZoneLimit { get; set; }
+
+        public string ZoneBelow { get; set; } = DefaultZoneBelow;
+
+        public string ZoneAbove { get; set; } = DefaultZoneAbove;
+
+        /// <summary>Элемент ровно на границе (прибор на полу 0,000) — выше; допуск на неточность моделирования, м.</summary>
+        public const double ZoneTolerance = 0.01;
+
+        /// <summary>Зона для отметки элемента (метры от базовой точки).</summary>
+        public string ZoneAt(double elevation) => (elevation >= ZoneLimit - ZoneTolerance ? ZoneAbove : ZoneBelow).Trim();
+
+        public static string ElevationText(double metres) =>
+            (metres > 0.0005 ? "+" : metres < -0.0005 ? "−" : string.Empty) + Math.Abs(metres).ToString("0.000", CultureInfo.InvariantCulture).Replace('.', ',');
+
+        /// <summary>Отметка из поля окна: «0», «-0,150», «+3.300», «−1,2»; null — не число.</summary>
+        public static double? ParseElevation(string? text)
+        {
+            string t = (text ?? string.Empty).Trim().Replace('−', '-').Replace(',', '.');
+            return double.TryParse(t, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out double v) ? v : (double?)null;
+        }
 
         /// <summary>Изоляция труб получает систему и этаж своей основы.</summary>
         public bool Insulation { get; set; } = true;
@@ -119,7 +160,7 @@ namespace VKTools.Core.Spec
         public bool NeedsVkParameters => (WriteSystem && UsesVkSystem) || WriteRoom || WritesZone;
 
         /// <summary>Зона пишется: источник выбран (для «параметра» — и сам параметр).</summary>
-        public bool WritesZone => Zone == ZoneSource.Room || Zone == ZoneSource.Floor || (Zone == ZoneSource.Param && ZoneParam != null);
+        public bool WritesZone => Zone == ZoneSource.Room || Zone == ZoneSource.Floor || Zone == ZoneSource.Elevation || (Zone == ZoneSource.Param && ZoneParam != null);
 
         /// <summary>«помещение АР», «этаж», «параметр ADSK_Группирование» — для отчёта и окна.</summary>
         public string ZoneText() => Zone switch
@@ -127,6 +168,7 @@ namespace VKTools.Core.Spec
             ZoneSource.Room => "помещение АР",
             ZoneSource.Floor => "этаж",
             ZoneSource.Param => ZoneParam == null ? "параметр не выбран" : "параметр «" + ZoneParam.Name + "»",
+            ZoneSource.Elevation => "отметка элемента, граница " + ElevationText(ZoneLimit),
             _ => "не писать",
         };
 
@@ -135,11 +177,16 @@ namespace VKTools.Core.Spec
             WriteRoom = WriteRoom,
             Zone = Zone,
             ZoneParam = ZoneParam,
+            ZoneLimit = ZoneLimit,
+            ZoneBelow = ZoneBelow,
+            ZoneAbove = ZoneAbove,
             SystemParam = SystemParam,
             FloorParam = FloorParam,
             MirrorParam = MirrorParam,
             WriteSystem = WriteSystem,
             WriteFloor = WriteFloor,
+            KeepFloor = KeepFloor,
+            KeepSystem = KeepSystem,
             Insulation = Insulation,
             ChainNested = ChainNested,
             Categories = Categories.ToList(),
@@ -164,7 +211,7 @@ namespace VKTools.Core.Spec
         }
 
         private string Flags() =>
-            $"system={B(WriteSystem)};floor={B(WriteFloor)};insulation={B(Insulation)};nested={B(ChainNested)};room={B(WriteRoom)}";
+            $"system={B(WriteSystem)};floor={B(WriteFloor)};insulation={B(Insulation)};nested={B(ChainNested)};room={B(WriteRoom)};keepfloor={B(KeepFloor)};keepsystem={B(KeepSystem)}";
 
         private static string B(bool value) => value ? "1" : "0";
 
@@ -173,6 +220,7 @@ namespace VKTools.Core.Spec
             ZoneSource.Room => "room",
             ZoneSource.Floor => "floor",
             ZoneSource.Param => "param" + (ZoneParam == null ? string.Empty : ";" + ZoneParam.Id + ";" + ZoneParam.Name),
+            ZoneSource.Elevation => string.Join("\t", "elevation", ZoneLimit.ToString("0.####", CultureInfo.InvariantCulture), ZoneBelow.Trim(), ZoneAbove.Trim()),
             _ => string.Empty,
         };
 
@@ -221,11 +269,29 @@ namespace VKTools.Core.Spec
                     case "insulation": result.Insulation = on; break;
                     case "nested": result.ChainNested = on; break;
                     case "room": result.WriteRoom = on; break;
+                    case "keepfloor": result.KeepFloor = on; break;
+                    case "keepsystem": result.KeepSystem = on; break;
                 }
             }
             string zone = settings.Get(ZoneKey) ?? string.Empty;
             if (zone == "room") result.Zone = ZoneSource.Room;
             else if (zone == "floor") result.Zone = ZoneSource.Floor;
+            else if (zone.StartsWith("elevation\t", StringComparison.Ordinal))
+            {
+                string[] parts = zone.Split('\t');
+                if (parts.Length == 4 && ParseElevation(parts[1]) is double limit)
+                {
+                    result.Zone = ZoneSource.Elevation;
+                    result.ZoneLimit = limit;
+                    result.ZoneBelow = parts[2];
+                    result.ZoneAbove = parts[3];
+                }
+                else
+                {
+                    issues.Add(new ConfigIssue(Checks.Severity.Error, where, 0, "зона по отметке повреждена"));
+                    ok = false;
+                }
+            }
             else if (zone.StartsWith("param", StringComparison.Ordinal))
             {
                 result.Zone = ZoneSource.Param;

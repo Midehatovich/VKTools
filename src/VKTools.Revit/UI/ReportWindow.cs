@@ -193,6 +193,9 @@ namespace VKTools.Revit.UI
             UpdateCounter();
         }
 
+        /// <summary>Текст для галок и переключателей: одиночный «_» WPF съедает как клавишу доступа («Р_Номер» → «РНомер»).</summary>
+        internal static string Caption(string text) => text.Replace("_", "__");
+
         internal static Button MakeButton(string text, RoutedEventHandler onClick)
         {
             var button = new Button

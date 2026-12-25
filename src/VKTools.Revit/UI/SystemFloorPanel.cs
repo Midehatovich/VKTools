@@ -84,15 +84,24 @@ namespace VKTools.Revit.UI
         private const string ZoneNone = "— не писать —";
         private const string ZoneRoom = "помещение АР (как «Р_Номер помещения»)";
         private const string ZoneFloor = "этаж (как параметр этажа)";
+        private const string ZoneElevation = "реальная отметка элемента (ниже / выше границы)";
 
         private readonly CheckBox _writeSystem;
         private readonly ComboBox _systemParam;
         private readonly ComboBox _mirrorParam;
         private readonly CheckBox _writeFloor;
+        private readonly CheckBox _keepFloor;
+        private readonly CheckBox _keepSystem;
         private readonly ComboBox _floorParam;
         private readonly CheckBox _insulation;
         private readonly CheckBox _writeRoom;
         private readonly ComboBox _zone;
+        private readonly WrapPanel _elevation;
+        private readonly TextBox _zoneLimit;
+        private readonly TextBox _zoneBelow;
+        private readonly TextBox _zoneAbove;
+        private readonly TextBlock _zoneLimitNote;
+        private double _limit;   // последняя верная граница: опечатка в поле её не сбрасывает
         private readonly CheckBox _chainNested;
         private readonly TextBlock _nestedNote;
         private readonly WrapPanel _categoryPanel;
@@ -113,6 +122,10 @@ namespace VKTools.Revit.UI
             _systemParam = ParamCombo();
             system.Children.Add(_writeSystem);
             system.Children.Add(_systemParam);
+            _keepSystem = new CheckBox { Content = "Заполненную систему не менять", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0),
+                ToolTip = "Система пишется только в пустые. Отметьте, если в спецификации раздел выверен иначе, чем в модели (например «К4» при типе системы К4.1)."
+                    + " Не отмечено — после переименования системы значение обновится." };
+            system.Children.Add(_keepSystem);
             top.Children.Add(system);
 
             var mirror = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
@@ -128,15 +141,19 @@ namespace VKTools.Revit.UI
             _floorParam = ParamCombo();
             floor.Children.Add(_writeFloor);
             floor.Children.Add(_floorParam);
+            _keepFloor = new CheckBox { Content = "Заполненный этаж не менять", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0),
+                ToolTip = "Этаж пишется только в пустые. Снимите, если элементы переставили на другой этаж или изменилась таблица этажей ниже:"
+                    + " тогда этаж всех элементов станет равен их уровню, и строки могут перейти между «ниже» и «выше»." };
+            floor.Children.Add(_keepFloor);
             top.Children.Add(floor);
 
             _insulation = new CheckBox { Content = "Изоляция труб получает систему и этаж своей трубы или фитинга (основы)", Margin = new Thickness(0, 0, 0, 4) };
             top.Children.Add(_insulation);
             _writeRoom = new CheckBox
             {
-                Content = $"Писать «{Core.Config.ParamProfile.RoomName}» по помещениям АР (модель и загруженные связи)",
+                Content = ReportWindow.Caption($"Писать «{Core.Config.ParamProfile.RoomName}» по помещениям АР (модель и загруженные связи)"),
                 ToolTip = "Для спецификации по помещению (например, насосной) в «Создать спецификацию». Номер помещения; если номер в АР повторяется — с именем,"
-                    + " а если повторяется и так — с уровнем. Элемент вне помещений получает пустое значение.",
+                    + " а если повторяется и так — с уровнем. Элементу вне помещений номер не пишется, заполненный не стирается (список — в замечаниях).",
                 Margin = new Thickness(0, 0, 0, 4),
             };
             top.Children.Add(_writeRoom);
@@ -145,11 +162,24 @@ namespace VKTools.Revit.UI
             _zone = new ComboBox
             {
                 Width = 360,
-                ToolTip = "Зона — для «Создать спецификацию» по зонам (например «Насосная», «Ниже 0,000», «Паркинг»): помещение АР, этаж или любой текстовый параметр "
+                ToolTip = "Зона — для «Создать спецификацию» по зонам (например «Насосная», «Ниже 0,000», «Паркинг»): помещение АР, этаж, реальная отметка или любой текстовый параметр "
                     + "с вашей разметкой (ADSK_Группирование и т. п.; экземпляра, иначе типа). Вложенные получают зону родителя, изоляция — основы.",
             };
             zone.Children.Add(_zone);
             top.Children.Add(zone);
+            _elevation = new WrapPanel { Margin = new Thickness(20, 0, 0, 6), Visibility = Visibility.Collapsed,
+                ToolTip = "По середине трубы, точке вставки детали или прибора — не по уровню: кран 5 этажа, привязанный к уровню −1, попадёт в «выше»." };
+            _zoneLimit = ElevationBox(70);
+            _zoneBelow = ElevationBox(130);
+            _zoneAbove = ElevationBox(130);
+            _zoneLimitNote = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Foreground = Brushes.DarkRed };
+            foreach ((string text, TextBox box) in new[] { ("Граница, м от базовой точки проекта:", _zoneLimit), ("ниже —", _zoneBelow), ("на границе и выше —", _zoneAbove) })
+            {
+                _elevation.Children.Add(new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) });
+                _elevation.Children.Add(box);
+            }
+            _elevation.Children.Add(_zoneLimitNote);
+            top.Children.Add(_elevation);
             _chainNested = new CheckBox { Content = "Затем перенести во вложенные в той же операции", Margin = new Thickness(0, 0, 0, 0) };
             top.Children.Add(_chainNested);
             _nestedNote = new TextBlock { Foreground = Brushes.DimGray, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(20, 0, 0, 6) };
@@ -181,7 +211,7 @@ namespace VKTools.Revit.UI
                 RowHeaderWidth = 0,
                 ItemsSource = _rows,
             };
-            DataGridTextColumn level = ReportWindow.TextColumn("Уровень", nameof(FloorRow.Level), 260);
+            DataGridTextColumn level = ReportWindow.TextColumn("Уровень", nameof(FloorRow.Level), 340);
             level.IsReadOnly = true;
             DataGridTextColumn count = ReportWindow.TextColumn("Элементов", nameof(FloorRow.Count), 100);
             count.IsReadOnly = true;
@@ -189,9 +219,9 @@ namespace VKTools.Revit.UI
             {
                 Header = "Своё значение",
                 Binding = new Binding(nameof(FloorRow.Value)) { Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.LostFocus },
-                Width = new DataGridLength(220),
+                Width = new DataGridLength(260),
             };
-            DataGridTextColumn result = ReportWindow.TextColumn("Будет записано", nameof(FloorRow.Result), 220);
+            DataGridTextColumn result = ReportWindow.TextColumn("Будет записано", nameof(FloorRow.Result), 340);
             result.IsReadOnly = true;
             _floors.Columns.Add(level);
             _floors.Columns.Add(count);
@@ -199,11 +229,44 @@ namespace VKTools.Revit.UI
             _floors.Columns.Add(result);
             Children.Add(_floors);
 
-            foreach (CheckBox box in new[] { _writeSystem, _writeFloor, _insulation, _writeRoom, _chainNested }) box.Click += (s, e) => RaiseChanged();
+            foreach (CheckBox box in new[] { _writeSystem, _writeFloor, _keepFloor, _keepSystem, _insulation, _writeRoom, _chainNested }) box.Click += (s, e) => RaiseChanged();
             _systemParam.SelectionChanged += (s, e) => RaiseChanged();
             _floorParam.SelectionChanged += (s, e) => RaiseChanged();
             _mirrorParam.SelectionChanged += (s, e) => RaiseChanged();
-            _zone.SelectionChanged += (s, e) => RaiseChanged();
+            _zone.SelectionChanged += (s, e) =>
+            {
+                ShowElevation();
+                RaiseChanged();
+            };
+            foreach (TextBox box in new[] { _zoneLimit, _zoneBelow, _zoneAbove })
+            {
+                box.TextChanged += (s, e) =>
+                {
+                    CheckLimit();
+                    RaiseChanged();
+                };
+            }
+        }
+
+        private static readonly char[] LineBreaks = { '\t', '\r', '\n' };
+
+        private static TextBox ElevationBox(double width) =>
+            new TextBox { Width = width, Margin = new Thickness(0, 0, 10, 0), VerticalContentAlignment = VerticalAlignment.Center };
+
+        private void ShowElevation() => _elevation.Visibility = Equals(_zone.SelectedItem, ZoneElevation) ? Visibility.Visible : Visibility.Collapsed;
+
+        private void CheckLimit()
+        {
+            double? limit = SystemFloorSettings.ParseElevation(_zoneLimit.Text);
+            if (limit.HasValue) _limit = limit.Value;
+            _zoneLimitNote.Text = limit.HasValue ? string.Empty : "Граница — не число, действует " + SystemFloorSettings.ElevationText(_limit) + ".";
+        }
+
+        /// <summary>Название зоны из поля; пустое — умолчание (зона без названия выпала бы из спецификаций).</summary>
+        private static string ZoneTitle(TextBox box, string fallback)
+        {
+            string text = string.Join(" ", box.Text.Split(LineBreaks, StringSplitOptions.RemoveEmptyEntries)).Trim();
+            return text.Length > 0 ? text : fallback;
         }
 
         /// <summary>Пользователь поменял настройку (не загрузка).</summary>
@@ -233,18 +296,27 @@ namespace VKTools.Revit.UI
                 mirrorItems.AddRange(_options);
                 _mirrorParam.ItemsSource = mirrorItems;
                 _mirrorParam.SelectedItem = sf.MirrorParam == null ? NoMirror : (object?)_options.FirstOrDefault(o => o.Key.Equals(sf.MirrorParam)) ?? NoMirror;
-                var zoneItems = new List<object> { ZoneNone, ZoneRoom, ZoneFloor };
+                var zoneItems = new List<object> { ZoneNone, ZoneRoom, ZoneFloor, ZoneElevation };
                 zoneItems.AddRange(_options.Where(o => o.Key.Name != Core.Config.ParamProfile.ZoneName));
                 _zone.ItemsSource = zoneItems;
                 _zone.SelectedItem = sf.Zone switch
                 {
                     ZoneSource.Room => ZoneRoom,
                     ZoneSource.Floor => ZoneFloor,
+                    ZoneSource.Elevation => ZoneElevation,
                     ZoneSource.Param => (object?)_options.FirstOrDefault(o => o.Key.Equals(sf.ZoneParam)) ?? ZoneNone,
                     _ => ZoneNone,
                 };
+                _limit = sf.ZoneLimit;
+                _zoneLimit.Text = SystemFloorSettings.ElevationText(sf.ZoneLimit);
+                _zoneBelow.Text = sf.ZoneBelow;
+                _zoneAbove.Text = sf.ZoneAbove;
+                ShowElevation();
+                CheckLimit();
                 _writeSystem.IsChecked = sf.WriteSystem;
                 _writeFloor.IsChecked = sf.WriteFloor;
+                _keepFloor.IsChecked = sf.KeepFloor;
+                _keepSystem.IsChecked = sf.KeepSystem;
                 _insulation.IsChecked = sf.Insulation;
                 _writeRoom.IsChecked = sf.WriteRoom;
                 _chainNested.IsChecked = sf.ChainNested;
@@ -283,10 +355,16 @@ namespace VKTools.Revit.UI
             sf.MirrorParam = (_mirrorParam.SelectedItem as ParamOption)?.Key;
             sf.WriteSystem = _writeSystem.IsChecked == true;
             sf.WriteFloor = _writeFloor.IsChecked == true;
+            sf.KeepFloor = _keepFloor.IsChecked == true;
+            sf.KeepSystem = _keepSystem.IsChecked == true;
             sf.Insulation = _insulation.IsChecked == true;
             sf.WriteRoom = _writeRoom.IsChecked == true;
             object? zone = _zone.SelectedItem;
-            sf.Zone = zone is ParamOption ? ZoneSource.Param : Equals(zone, ZoneRoom) ? ZoneSource.Room : Equals(zone, ZoneFloor) ? ZoneSource.Floor : ZoneSource.None;
+            sf.Zone = zone is ParamOption ? ZoneSource.Param : Equals(zone, ZoneRoom) ? ZoneSource.Room : Equals(zone, ZoneFloor) ? ZoneSource.Floor
+                : Equals(zone, ZoneElevation) ? ZoneSource.Elevation : ZoneSource.None;
+            sf.ZoneLimit = _limit;
+            sf.ZoneBelow = ZoneTitle(_zoneBelow, SystemFloorSettings.DefaultZoneBelow);
+            sf.ZoneAbove = ZoneTitle(_zoneAbove, SystemFloorSettings.DefaultZoneAbove);
             sf.ZoneParam = (zone as ParamOption)?.Key;
             sf.ChainNested = _chainNested.IsChecked == true;
             sf.Categories = _categories.Where(c => c.Box.IsChecked == true).Select(c => c.Name).ToList();

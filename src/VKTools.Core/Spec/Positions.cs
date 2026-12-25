@@ -75,7 +75,14 @@ namespace VKTools.Core.Spec
         /// </summary>
         public string OwnNumberDetails { get; set; } = string.Empty;
 
-        public bool HasOwnNumber(string name) => OwnNumberDetails.Split(';').Select(m => m.Trim()).Any(m => m.Length > 0 && MaskText.Matches(m, name, string.Empty));
+        public bool HasOwnNumber(string name) => OwnNumberDetails.Split(';').Select(OwnMask).Any(m => m.Length > 0 && MaskText.Matches(m, name, string.Empty));
+
+        /// <summary>Маски «Со своим номером», под которые не подошло ни одно наименование: опечатка в маске иначе видна только по сдвинутым номерам.</summary>
+        public List<string> UnusedOwnMasks(IReadOnlyCollection<string> names) => OwnNumberDetails.Split(';').Select(OwnMask)
+            .Where(m => m.Length > 0 && !names.Any(n => MaskText.Matches(m, n, string.Empty))).ToList();
+
+        /// <summary>Точка в конце списка («…; Хомут червячный.») — конец фразы, а не часть маски: иначе маска молча не находит ничего.</summary>
+        private static string OwnMask(string mask) => mask.IndexOf('*') >= 0 ? mask.Trim() : mask.Trim().TrimEnd('.', ',', ' ');
 
         public string Rules { get; set; } = DefaultRules;
 
@@ -226,8 +233,20 @@ namespace VKTools.Core.Spec
             return string.Join("\n", lines).TrimEnd('\n') + "\n";
         }
 
-        /// <summary>Первое подходящее правило сверху; null — спецификация не упомянута (не трогается).</summary>
-        public static PositionRule? Match(IEnumerable<PositionRule> rules, string scheduleName) => rules.FirstOrDefault(r => r.Matches(scheduleName));
+        /// <summary>
+        /// Первое подходящее правило сверху; null — спецификация не упомянута (не трогается). «*» — «все остальные», где бы ни стояла:
+        /// новые строки добавляют в конец, и под «*» они молча не работали бы (Пушкарев, 25.12: том нумеровался с 1).
+        /// </summary>
+        public static PositionRule? Match(IEnumerable<PositionRule> rules, string scheduleName)
+        {
+            PositionRule? rest = null;
+            foreach (PositionRule rule in rules)
+            {
+                if (rule.Mask == "*") rest ??= rule;
+                else if (rule.Matches(scheduleName)) return rule;
+            }
+            return rest;
+        }
     }
 
     /// <summary>Строка спецификации (как её собирает Revit без ключа позиции) в порядке таблицы.</summary>

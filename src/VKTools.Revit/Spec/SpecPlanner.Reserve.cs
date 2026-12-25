@@ -20,6 +20,9 @@ namespace VKTools.Revit.Spec
     {
         private const int MaxLastChangedLookups = 3000;
 
+        /// <summary>Короче — обрезок: его длину переносят в соседнюю трубу, потому что в фильтре «> 0» он округляется в ноль, м.</summary>
+        private const double OffcutLengthM = 0.1;
+
         private sealed class ReserveItem
         {
             public ReserveItem(Element element, ReserveTarget target, ReserveRule rule, double lengthM, Parameter parameter, string system, string subject)
@@ -215,6 +218,8 @@ namespace VKTools.Revit.Spec
             var who = new Dictionary<(string What, string Who, string K), int>();
             bool workshared = _doc.IsWorkshared;
             int lookups = 0;
+            int offcuts = 0;
+            double offcutsM = 0;
             foreach (ReserveItem item in items)
             {
                 double k = item.Rule.K!.Value;
@@ -225,6 +230,13 @@ namespace VKTools.Revit.Spec
                 if (IsExplicitZero(p))
                 {
                     Skip("количество 0 — намеренно, не пересчитывается");
+                    if (item.LengthM <= OffcutLengthM)
+                    {
+                        offcuts++;
+                        offcutsM += qty;
+                        _plan.AddIssue(M, Severity.Warning, qtyKey.Name, "обрезок с количеством 0: если его длина перенесена в соседнюю трубу, пересчёт её потеряет", item.Subject, item.Element.Id.ToLong())
+                            .Action = "Перенос делали вручную — не применяйте «Запас труб» или после него перенесите длину обрезков снова. Обрезки вне учёта — ничего не делайте.";
+                    }
                     continue;
                 }
                 double? oldM;
@@ -273,6 +285,10 @@ namespace VKTools.Revit.Spec
             int insDone = items.Count(x => x.Target == ReserveTarget.Insulation);
             _plan.Notes.Add($"Запас: труб {pipesDone} из {pipes.Count}, изоляции на трубах {insDone} из {insulations.Count}; параметр {qtyKey.Name}; строк в таблице {rules.Count}.");
             if (notTouched.Count > 0) _plan.Notes.Add("Запас: не трогаются — " + string.Join("; ", notTouched.Select(p => $"{p.Key}: {p.Value}")));
+            if (offcuts > 0)
+            {
+                _plan.Notes.Add($"Запас: обрезков с количеством 0 — {offcuts}, вместе с запасом {ReserveMath.Number(offcutsM, 1)} м. Если их длина перенесена в соседние трубы, после пересчёта её не будет в спецификации.");
+            }
             if (who.Count > 0)
             {
                 _plan.Notes.Add("Запас: кто последним менял элементы, которые изменятся, и какой у них запас сейчас (k ≈ — пересчитал BIM2B или другой скрипт): "

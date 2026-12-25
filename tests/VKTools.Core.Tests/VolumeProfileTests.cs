@@ -36,6 +36,15 @@ namespace VKTools.Core.Tests
         }
 
         [Fact]
+        public void Строки_под_звёздочкой_работают()
+        {
+            List<PositionRule> rules = Rules("*;с 1;\n*ВК1*;том ВК1;\n*ВК2*;том ВК2;\n");
+            Assert.Equal(new[] { "ВК1 ниже отм. 0,000", "ВК1 выше отм. 0,000" }, PositionSettings.VolumeOrder(rules, Schedules, "ВК1"));
+            Assert.Equal("ВК2", PositionSettings.Match(rules, "ВК2 выше отм. 0,000")!.Volume);
+            Assert.Equal("*", PositionSettings.Match(rules, "Насосная")!.Mask);
+        }
+
+        [Fact]
         public void Порядок_в_томе_задают_строки_таблицы()
         {
             List<PositionRule> rules = Rules("Насосная;том ВК1;\n*ВК1 выше*;том ВК1;\n*ВК1 ниже*;том ВК1;\n");
@@ -80,7 +89,9 @@ namespace VKTools.Core.Tests
             Assert.True(ps.HasOwnNumber("Направляющая 45° 25"));
             Assert.True(ps.HasOwnNumber("Хомут червячный DN50"));
             Assert.False(ps.HasOwnNumber("Шпилька М16"));
+            Assert.True(new PositionSettings { OwnNumberDetails = "Направляющая; Хомут червячный." }.HasOwnNumber("Хомут червячный DN50"));
             Assert.False(new PositionSettings().HasOwnNumber("Шпилька М16"));
+            Assert.Equal(new[] { "Хамут" }, new PositionSettings { OwnNumberDetails = "Направляющая; Хамут." }.UnusedOwnMasks(new[] { "Направляющая 45° 25", "Хомут червячный DN50" }));
             var rows = new[]
             {
                 new PositionRow(new long[] { 1 }, ""), new PositionRow(new long[] { 2 }, ""),
@@ -117,6 +128,16 @@ namespace VKTools.Core.Tests
             Assert.Contains("нет 2 номеров", Assert.Single(Numbering(Audit("выше", "", "3", "4"))).Message);
             Assert.Contains("начинается с 2", Assert.Single(Numbering(Audit("ниже", "ВК1", "1", "2"), Audit("выше", "ВК1", "2", "3"))).Message);
             Assert.Contains("начинается с 5", Assert.Single(Numbering(Audit("ниже", "ВК1", "1", "2"), Audit("выше", "ВК1", "5", "6"))).Message);
+        }
+
+        [Fact]
+        public void Сквозная_без_тома_в_настройках_не_дыра_а_справка()
+        {
+            CheckFinding f = Assert.Single(Numbering(Audit("выше", "", "3", "4"), Audit("ниже", "", "1", "2")));
+            Assert.Equal(Severity.Info, f.Severity);
+            Assert.Contains("продолжают «ниже»", f.Message);
+            // Дыра внутри диапазона остаётся замечанием
+            Assert.Contains(Numbering(Audit("выше", "", "3", "5"), Audit("ниже", "", "1", "2")), x => x.Severity == Severity.Warning && x.Message.Contains("нет 1 номеров"));
         }
 
         private static VendorSettings Fill() => new VendorSettings { FillEmpty = true, FixUnits = true, CleanMakers = true };
