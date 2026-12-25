@@ -376,7 +376,9 @@ namespace VKTools.Revit.Schedules
             Element? e = doc.GetElement(a.Id.ToElementId());
             if (e == null) return;
             ReadPair(doc, e, a, access);
-            if (e is MEPCurve && e.Location is LocationCurve lc && lc.Curve != null && lc.Curve.IsBound)
+            // Линию изоляции Revit хранит устаревшей: у кусков на трубах в полуметре друг от друга она одна и та же (ПТ Пушкарева) — берём место основы
+            Element placed = e is InsulationLiningBase lining && doc.GetElement(lining.HostElementId) is Element host ? host : e;
+            if (placed is MEPCurve && placed.Location is LocationCurve lc && lc.Curve != null && lc.Curve.IsBound)
             {
                 XYZ p = lc.Curve.GetEndPoint(0);
                 XYZ q = lc.Curve.GetEndPoint(1);
@@ -384,7 +386,7 @@ namespace VKTools.Revit.Schedules
                 bool swap = Math.Abs(p.X - q.X) > 0.01 ? p.X > q.X : Math.Abs(p.Y - q.Y) > 0.01 ? p.Y > q.Y : p.Z > q.Z;
                 a.Place = swap ? Millimetres(q, p) : Millimetres(p, q);
             }
-            else if (e.get_BoundingBox(null) is BoundingBoxXYZ box)
+            else if (placed.get_BoundingBox(null) is BoundingBoxXYZ box)
             {
                 a.Place = Millimetres(box.Min, box.Max);
             }
