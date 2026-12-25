@@ -52,6 +52,9 @@ namespace VKTools.Revit.Spec
         /// <summary>За линией чистовой отделки до 50 мм — ещё это помещение (приборы и подводки у стены), футы.</summary>
         private const double WallTouch = 0.05 / 0.3048;
 
+        /// <summary>До 1 м от помещения следующего этажа точка уже на его этаже, а не под потолком нижнего (стены и шахты), футы.</summary>
+        private const double SideZone = 1.0 / 0.3048;
+
         public List<RoomShape> Rooms { get; } = new List<RoomShape>();
 
         /// <summary>«модель: 0», «UNI_..._AR_R22: 198» — для отчёта.</summary>
@@ -141,13 +144,13 @@ namespace VKTools.Revit.Spec
             var near = new List<RoomShape>();
             foreach (RoomShape r in Rooms)
             {
-                if (point.X < r.MinX - WallTouch || point.X > r.MaxX + WallTouch || point.Y < r.MinY - WallTouch || point.Y > r.MaxY + WallTouch) continue;
+                if (point.X < r.MinX - SideZone || point.X > r.MaxX + SideZone || point.Y < r.MinY - SideZone || point.Y > r.MaxY + SideZone) continue;
                 if (point.Z < r.ZMin - PitZone || point.Z > r.ZMax + CeilingZone) continue;
                 near.Add(r);
             }
             if (near.Count == 0) return null;
             int index = RoomGeometry.Find(near.Select(r => ((IReadOnlyList<IReadOnlyList<(double X, double Y)>>)r.Loops, r.ZMin, r.ZMax)).ToList(),
-                point.X, point.Y, point.Z, WallTouch, CeilingZone, PitZone);
+                point.X, point.Y, point.Z, WallTouch, CeilingZone, PitZone, SideZone);
             return index < 0 ? null : near[index];
         }
     }

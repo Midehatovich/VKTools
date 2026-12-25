@@ -94,6 +94,9 @@ namespace VKTools.Revit.Schedules
                     {
                         if (seen.Contains(e.Id.ToLong()) || e.Category == null || Excluded(e)) continue;
                         AuditElement a = Describe(e, Array.Empty<string>(), access, systemKey);
+                        if (a.Family.StartsWith("_SYS_", StringComparison.Ordinal)) continue;
+                        if (a.System.Length == 0) a.System = ModelSystem(e);
+                        ReadPair(doc, e, a, access);
                         outside.Add(a);
                     }
                 }
@@ -372,7 +375,7 @@ namespace VKTools.Revit.Schedules
             if (a.Family.StartsWith("_SYS_", StringComparison.Ordinal)) return;
             Element? e = doc.GetElement(a.Id.ToElementId());
             if (e == null) return;
-            if (e is FamilyInstance fi && fi.SuperComponent != null) a.Parent = fi.SuperComponent.Id.ToLong();
+            ReadPair(doc, e, a, access);
             if (e is MEPCurve && e.Location is LocationCurve lc && lc.Curve != null && lc.Curve.IsBound)
             {
                 XYZ p = lc.Curve.GetEndPoint(0);
@@ -385,12 +388,36 @@ namespace VKTools.Revit.Schedules
             {
                 a.Place = Millimetres(box.Min, box.Max);
             }
+        }
+
+        /// <summary>Родитель и пара «Р_» / ADSK_ элемента.</summary>
+        private static void ReadPair(Document doc, Element e, AuditElement a, ParamAccess access)
+        {
+            if (e is FamilyInstance fi && fi.SuperComponent != null) a.Parent = fi.SuperComponent.Id.ToLong();
             if (!ParamProfile.IsOwn) return;
+            a.OwnRead = true;
+            if (access.Find(e, ParamProfile.Own(ParamRole.Quantity).Key) is Parameter quantity) a.OwnQuantity = Number(quantity);
             Element? type = doc.GetElement(e.GetTypeId());
             a.OwnName = TextOf(e, null, ParamProfile.Own(ParamRole.Name).Key, access);
             a.OwnCode = TextOf(e, null, ParamProfile.Own(ParamRole.Code).Key, access);
             a.AdskName = TextOf(e, type, AdskKey(ParamRole.Name), access);
             a.AdskCode = TextOf(e, type, AdskKey(ParamRole.Code), access);
+        }
+
+        /// <summary>
+        /// Система из модели, когда «Р_Сокращение системы» ещё пустое: у соединительных деталей сокращения нет, есть имя «К4.1 10» → «К4.1»;
+        /// у вложенной детали — система родителя.
+        /// </summary>
+        private static string ModelSystem(Element e)
+        {
+            Element? holder = e;
+            for (int depth = 0; holder != null && depth < 5; depth++)
+            {
+                string name = holder.get_Parameter(BuiltInParameter.RBS_SYSTEM_NAME_PARAM) is Parameter p ? Text(p) : string.Empty;
+                if (name.Length > 0) return ScheduleAudit.SystemOfName(name);
+                holder = (holder as FamilyInstance)?.SuperComponent;
+            }
+            return string.Empty;
         }
 
         private static double[] Millimetres(XYZ a, XYZ b) => new[] { a.X * 304.8, a.Y * 304.8, a.Z * 304.8, b.X * 304.8, b.Y * 304.8, b.Z * 304.8 };

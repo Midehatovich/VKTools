@@ -14,7 +14,8 @@ namespace VKTools.Revit.Spec
     /// <summary>
     /// «Р_Номер помещения» (0.16.0, насосная Пушкарева): помещение АР, где стоит элемент. Помещения — из модели и загруженных связей.
     /// Трубы — по большей части длины (точки через 0,3 м), остальные — по точке вставки (или центру габарита). Вложенные — помещение
-    /// родителя, изоляция — основы. Элемент вне помещений получает пустое значение (переехал — значение не остаётся старым).
+    /// родителя, изоляция — основы. Вне помещений заполненный номер не стирается (0.19.4): в шахтах и стенах его выверяют руками,
+    /// а элемент, который переехал, виден в замечаниях.
     /// </summary>
     internal sealed partial class SpecPlanner
     {
@@ -67,6 +68,13 @@ namespace VKTools.Revit.Spec
                     return;
                 }
                 string old = p.AsString() ?? string.Empty;
+                if (value.Length == 0 && old.Trim().Length > 0)
+                {
+                    _pending[(id, key.Id)] = ParamValue.OfText(old.Trim());
+                    _plan.AddIssue(M, Severity.Warning, key.Name, "заполнен, а элемент вне помещений АР — не стираем", $"«{old.Trim()}»", id)
+                        .Action = "Проверьте выделенные: в шахте или стене номер верный — ничего не делайте; элемент переехал — исправьте или очистите номер.";
+                    return;
+                }
                 _pending[(id, key.Id)] = ParamValue.OfText(value);
                 if (string.Equals(old.Trim(), value, StringComparison.Ordinal))
                 {
@@ -79,7 +87,7 @@ namespace VKTools.Revit.Spec
                     return;
                 }
                 if (Guard(M, e, p, key.Name, FamilyLabel(e))) return;
-                AddChange(M, e, key, old, ParamValue.OfText(value), value.Length > 0 ? "помещение АР" : "вне помещений АР", null);
+                AddChange(M, e, key, old, ParamValue.OfText(value), "помещение АР", null);
             }
 
             void WriteTree(Element e, string value, int depth)
@@ -123,7 +131,7 @@ namespace VKTools.Revit.Spec
             }
             string top = string.Join(", ", counts.OrderByDescending(c => c.Value).Take(5).Select(c => $"«{c.Key}» {c.Value.ToString(CultureInfo.InvariantCulture)}"));
             _plan.Notes.Add($"Помещения: {catalog.Rooms.Count} помещений АР ({string.Join("; ", catalog.Sources)}); элементов в помещениях "
-                + $"{counts.Values.Sum()} в {counts.Count} помещениях, вне помещений {outside} (пустое «{key.Name}»)"
+                + $"{counts.Values.Sum()} в {counts.Count} помещениях, вне помещений {outside} (номер не пишется, заполненный остаётся)"
                 + (top.Length > 0 ? "; больше всего: " + top : string.Empty) + ".");
         }
 

@@ -92,6 +92,12 @@ namespace VKTools.Core.Schedules
         public string OwnCode { get; set; } = string.Empty;
 
         public string AdskCode { get; set; } = string.Empty;
+
+        /// <summary>«Р_Количество» элемента вне спецификаций; NaN — нет значения или набор ADSK_.</summary>
+        public double OwnQuantity { get; set; } = double.NaN;
+
+        /// <summary>Поля «Р_»/ADSK_ прочитаны (набор «Р_»): пустое <see cref="OwnName"/> значит «не заполнено», а не «не читалось».</summary>
+        public bool OwnRead { get; set; }
     }
 
     public sealed class AuditSchedule
@@ -145,6 +151,8 @@ namespace VKTools.Core.Schedules
         public const string Twice = "В нескольких спецификациях";
         public const string Duplicates = "Дубли в одной точке";
         public const string Stale = "«Р_» от другого типоразмера";
+        public const string Sizes = "Угол или Ду не как в ADSK_";
+        public const string Standards = "ГОСТ не как у семейства";
         public const string Summary = "Итог";
 
         /// <summary>Допуск совпадения места дублей, мм.</summary>
@@ -202,7 +210,9 @@ namespace VKTools.Core.Schedules
             CheckVolumes(checkedSchedules, findings);
             CheckTwice(checkedSchedules, findings);
             CheckDuplicates(checkedSchedules, findings);
-            CheckStale(checkedSchedules, findings);
+            HashSet<long> stale = CheckStale(checkedSchedules, findings);
+            CheckSizes(checkedSchedules, stale, findings);
+            CheckStandards(checkedSchedules, findings);
             if (outside != null) CheckOutside(outside, findings);
             int elements = checkedSchedules.SelectMany(s => s.Elements).Select(e => e.Id).Distinct().Count();
             findings.Add(new CheckFinding(Summary, Severity.Info,
@@ -236,6 +246,15 @@ namespace VKTools.Core.Schedules
             var kept = new AuditSchedule(schedule.Id, schedule.Name, schedule.Fields) { Itemized = schedule.Itemized, TablePositions = schedule.TablePositions, Volume = schedule.Volume };
             kept.Elements.AddRange(schedule.Elements.Where(e => !IsExcludedName(Value(e, nameIdx))));
             return kept;
+        }
+
+        /// <summary>«К4.1 10» → «К4.1»: имя системы Revit — сокращение и порядковый номер. Несколько систем через запятую — как есть.</summary>
+        public static string SystemOfName(string name)
+        {
+            string text = (name ?? string.Empty).Trim();
+            int space = text.LastIndexOf(' ');
+            if (space <= 0 || text.IndexOf(',') >= 0) return text;
+            return text.Skip(space + 1).All(char.IsDigit) ? text.Substring(0, space).TrimEnd() : text;
         }
 
         public static bool IsExcludedName(string name) => name.StartsWith("!", StringComparison.Ordinal);
@@ -830,10 +849,11 @@ namespace VKTools.Core.Schedules
         /// «Р_» копируется только в пустые, поэтому после смены типа элемент остаётся со старым наименованием. Просто «Р_ ≠ ADSK_» — норма
         /// (имена труб, правила, ручная правка); подозрительно, когда «Р_» слово в слово как ADSK_ другого типоразмера модели.
         /// </summary>
-        private static void CheckStale(IReadOnlyList<AuditSchedule> schedules, List<CheckFinding> findings)
+        private static HashSet<long> CheckStale(IReadOnlyList<AuditSchedule> schedules, List<CheckFinding> findings)
         {
             var elements = new Dictionary<long, AuditElement>();
             foreach (AuditElement e in schedules.SelectMany(s => s.Elements)) elements[e.Id] = e;
+            var found = new HashSet<long>();
             int differ = elements.Values.Count(e => Differs(e.OwnName, e.AdskName) || Differs(e.OwnCode, e.AdskCode));
             foreach ((string what, Func<AuditElement, string> own, Func<AuditElement, string> adsk) in new (string, Func<AuditElement, string>, Func<AuditElement, string>)[]
                 { ("Наименование", e => e.OwnName, e => e.AdskName), ("Код изделия", e => e.OwnCode, e => e.AdskCode) })
@@ -858,6 +878,7 @@ namespace VKTools.Core.Schedules
                     };
                     Attach(finding, group);
                     findings.Add(finding);
+                    found.UnionWith(group.Select(e => e.Id));
                 }
             }
             if (differ > 0)
@@ -865,15 +886,111 @@ namespace VKTools.Core.Schedules
                 findings.Add(new CheckFinding(Stale, Severity.Info,
                     $"Наименование или код в «Р_» отличается от ADSK_ у {differ} эл. — это норма для имён труб, правил и ручной правки; подозрительные перечислены отдельно."));
             }
+            return found;
+        }
+
+        /// <summary>
+        /// Угол и Ду в «Р_Наименование» против ADSK_ того же элемента: на Пушкареве так нашлись бы 19 строк — отводы 45°, записанные 90°,
+        /// и хомуты DN50 под именем DN100. Уже названные «Р_ от другого типоразмера» (<paramref name="skip"/>) не повторяются.
+        /// </summary>
+        private static void CheckSizes(IReadOnlyList<AuditSchedule> schedules, HashSet<long> skip, List<CheckFinding> findings)
+        {
+            var elements = new Dictionary<long, AuditElement>();
+            foreach (AuditElement e in schedules.SelectMany(s => s.Elements)) elements[e.Id] = e;
+            foreach (var group in elements.Values.Where(e => !skip.Contains(e.Id) && Differs(e.OwnName, e.AdskName))
+                .GroupBy(e => (e.Family, e.Type, e.OwnName, e.AdskName)).OrderByDescending(g => g.Count()))
+            {
+                string what = NameNumbers.Conflict(group.Key.OwnName, group.Key.AdskName);
+                if (what.Length == 0) continue;
+                AuditElement first = group.First();
+                var finding = new CheckFinding(Sizes, Severity.Warning,
+                    $"{group.Count()} эл. «{group.Key.Family}: {group.Key.Type}»: {what} в «Р_Наименование» не как в ADSK_Наименование")
+                {
+                    Current = "Р_: " + Shorten(group.Key.OwnName, 90),
+                    Expected = "ADSK_: " + Shorten(group.Key.AdskName, 90),
+                    Action = "Сверьте с деталью в модели. Верно ADSK_ — очистите «Р_Наименование» у выделенных и запустите «Система и этаж», потом «Позиции». Верно «Р_» — оставьте.",
+                    Category = first.Category,
+                    Family = group.Key.Family,
+                    Type = group.Key.Type,
+                };
+                Attach(finding, group);
+                findings.Add(finding);
+            }
+        }
+
+        /// <summary>
+        /// Номер ГОСТ в марке против номера в имени семейства: тройник «…ГОСТ8948-9-75» с маркой «ГОСТ 6948-75» (Пушкарев).
+        /// Сравнение с ADSK_Марка не помогает: ошибка пришла из неё.
+        /// </summary>
+        private static void CheckStandards(IReadOnlyList<AuditSchedule> schedules, List<CheckFinding> findings)
+        {
+            var marks = new Dictionary<long, (AuditElement Element, string Mark)>();
+            foreach (AuditSchedule schedule in schedules)
+            {
+                int idx = Index(schedule, AuditRole.Mark);
+                if (idx < 0) continue;
+                foreach (AuditElement e in schedule.Elements) marks[e.Id] = (e, Value(e, idx));
+            }
+            foreach (var group in marks.Values.GroupBy(m => (m.Element.Family, m.Mark)).OrderByDescending(g => g.Count()))
+            {
+                HashSet<string> family = NameNumbers.Standards(group.Key.Family);
+                HashSet<string> mark = NameNumbers.Standards(group.Key.Mark);
+                if (family.Count == 0 || mark.Count == 0 || family.Overlaps(mark)) continue;
+                AuditElement first = group.First().Element;
+                var finding = new CheckFinding(Standards, Severity.Warning,
+                    $"{group.Count()} эл. «{group.Key.Family}»: в марке {Shorten(group.Key.Mark, 60)}, а в имени семейства ГОСТ {string.Join(", ", family)}")
+                {
+                    Current = Shorten(group.Key.Mark, 90),
+                    Expected = "ГОСТ " + string.Join(", ", family),
+                    Action = "Проверьте номер: опечатка в марке — исправьте её в семействе и в «Р_Марка» (или строкой в «Марках и поставщиках»). Марка верная — оставьте.",
+                    Category = first.Category,
+                    Family = group.Key.Family,
+                    Type = first.Type,
+                };
+                Attach(finding, group.Select(m => m.Element));
+                findings.Add(finding);
+            }
         }
 
         private static bool Differs(string own, string adsk) => !IsBlank(own) && !IsBlank(adsk) && !string.Equals(own, adsk, StringComparison.Ordinal);
 
         private static bool SameTypeSize(AuditElement a, AuditElement b) => a.Family == b.Family && a.Type == b.Type && a.Size == b.Size;
 
-        private static void CheckOutside(IReadOnlyList<AuditElement> outside, List<CheckFinding> findings)
+        private static void CheckOutside(IReadOnlyList<AuditElement> all, List<CheckFinding> findings)
         {
-            foreach (var group in outside.GroupBy(e => (e.Category, e.System)).OrderByDescending(g => g.Count()))
+            List<AuditElement> outside = all.Where(e => !IsExcludedName(e.OwnName) && !IsExcludedName(e.AdskName)).ToList();
+
+            // Новые детали с пустыми «Р_» — настоящая потеря; среди сотен строк про обрезки и вложенные муфты их не видно (Пушкарев: 5 деталей)
+            List<AuditElement> blank = outside.Where(e => e.OwnRead && IsBlank(e.OwnName) && (e.Parent == 0 || !IsBlank(e.AdskName))).ToList();
+            foreach (var group in blank.GroupBy(e => (e.Category, e.System)).OrderByDescending(g => g.Count()))
+            {
+                AuditElement first = group.First();
+                var finding = new CheckFinding(Outside, Severity.Error,
+                    $"{group.Count()} эл. «{group.Key.Category}» {(group.Key.System.Length > 0 ? $"системы «{group.Key.System}»" : "без системы")} не в спецификации: «Р_» не заполнены")
+                {
+                    Current = string.Join("; ", group.Select(e => IsBlank(e.AdskName) ? e.Family + ": " + e.Type : Shorten(e.AdskName, 80)).Distinct().Take(MaxListed)),
+                    Expected = "«Р_Наименование», «Р_Количество» и система заполнены",
+                    Action = "Скорее всего, элементы добавили после подготовки. Запустите «Система и этаж», «Запас труб» и «Имена труб» (для труб), затем «Позиции»: строки и номера изменятся.",
+                    Category = group.Key.Category,
+                    Family = first.Family,
+                    Type = first.Type,
+                };
+                Attach(finding, group);
+                findings.Add(finding);
+            }
+
+            // Количество 0 при заполненном имени ставят нарочно: длина обрезка перенесена в соседнюю трубу, фланец оставлен ради соединения
+            List<AuditElement> zero = outside.Where(e => e.OwnRead && !IsBlank(e.OwnName) && Math.Abs(e.OwnQuantity) < 1e-9).ToList();
+            if (zero.Count > 0)
+            {
+                var finding = new CheckFinding(Outside, Severity.Info,
+                    $"{zero.Count} эл. с «Р_Количество» = 0 не в спецификациях — обычно так и задумано (обрезки, чья длина учтена в соседней трубе, вложенные детали).");
+                Attach(finding, zero);
+                findings.Add(finding);
+            }
+
+            var handled = new HashSet<long>(blank.Concat(zero).Select(e => e.Id));
+            foreach (var group in outside.Where(e => !handled.Contains(e.Id)).GroupBy(e => (e.Category, e.System)).OrderByDescending(g => g.Count()))
             {
                 AuditElement first = group.First();
                 string sys = group.Key.System.Length > 0 ? $"системы «{group.Key.System}»" : "без системы";
