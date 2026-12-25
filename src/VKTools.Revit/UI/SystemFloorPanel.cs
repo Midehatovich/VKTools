@@ -151,7 +151,7 @@ namespace VKTools.Revit.UI
             top.Children.Add(_insulation);
             _writeRoom = new CheckBox
             {
-                Content = $"Писать «{Core.Config.ParamProfile.RoomName}» по помещениям АР (модель и загруженные связи)",
+                Content = ReportWindow.Caption($"Писать «{Core.Config.ParamProfile.RoomName}» по помещениям АР (модель и загруженные связи)"),
                 ToolTip = "Для спецификации по помещению (например, насосной) в «Создать спецификацию». Номер помещения; если номер в АР повторяется — с именем,"
                     + " а если повторяется и так — с уровнем. Элементу вне помещений номер не пишется, заполненный не стирается (список — в замечаниях).",
                 Margin = new Thickness(0, 0, 0, 4),
@@ -211,7 +211,7 @@ namespace VKTools.Revit.UI
                 RowHeaderWidth = 0,
                 ItemsSource = _rows,
             };
-            DataGridTextColumn level = ReportWindow.TextColumn("Уровень", nameof(FloorRow.Level), 260);
+            DataGridTextColumn level = ReportWindow.TextColumn("Уровень", nameof(FloorRow.Level), 340);
             level.IsReadOnly = true;
             DataGridTextColumn count = ReportWindow.TextColumn("Элементов", nameof(FloorRow.Count), 100);
             count.IsReadOnly = true;
@@ -219,9 +219,9 @@ namespace VKTools.Revit.UI
             {
                 Header = "Своё значение",
                 Binding = new Binding(nameof(FloorRow.Value)) { Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.LostFocus },
-                Width = new DataGridLength(220),
+                Width = new DataGridLength(260),
             };
-            DataGridTextColumn result = ReportWindow.TextColumn("Будет записано", nameof(FloorRow.Result), 220);
+            DataGridTextColumn result = ReportWindow.TextColumn("Будет записано", nameof(FloorRow.Result), 340);
             result.IsReadOnly = true;
             _floors.Columns.Add(level);
             _floors.Columns.Add(count);

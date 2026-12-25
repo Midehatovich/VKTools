@@ -23,6 +23,9 @@ namespace VKTools.Revit.Spec
     /// </summary>
     internal sealed partial class SpecPlanner
     {
+        /// <summary>Наименования строк нумеруемых спецификаций — для масок «Со своим номером», которые ничего не нашли.</summary>
+        private readonly HashSet<string> _positionNames = new HashSet<string>(StringComparer.Ordinal);
+
         private const string OrderMark = "§";
 
         private void PlanPositions(SpecOptions options, SpecDefaults defaults)
@@ -93,6 +96,15 @@ namespace VKTools.Revit.Spec
                 if (!(NumberSchedule(vs, posKey, ps, report, rule.Volume, previous) is int last)) continue;
                 numbered++;
                 if (rule.Volume.Length > 0) volumes[rule.Volume] = last;
+            }
+            // При нумерации одной спецификации («Создать») детали маски могут быть в другой — молчим
+            if (ps.SubNumbers && ps.OnlySchedules == null && numbered > 0)
+            {
+                foreach (string mask in ps.UnusedOwnMasks(_positionNames))
+                {
+                    _plan.AddIssue(M, Severity.Warning, string.Empty, $"«Со своим номером»: под маску «{mask}» не подошло ни одно наименование", string.Empty)
+                        .Action = "Проверьте написание на вкладке «Настройка»: такие детали получат номер через точку. Если их в проекте нет — не мешает.";
+                }
             }
             if (volumes.Count > 0) _plan.Notes.Add("Сквозная нумерация по тому: " + string.Join("; ", volumes.Select(v => $"«{v.Key}» — 1…{v.Value}")) + ".");
             _plan.Notes.Add($"Позиции: оформленных спецификаций {issued.Count}, нумеруется {numbered}; параметр {posKey.Name}; "
@@ -209,6 +221,7 @@ namespace VKTools.Revit.Spec
                     };
                     string name = nameField >= 0 ? PositionNumbering.Common(g.Select(e => ScheduleAudit.ValueOf(e, nameField))) : string.Empty;
                     row.OwnNumber = ps.HasOwnNumber(name);
+                    _positionNames.Add(name);
                     if (ScheduleAudit.IsExcludedName(name)) row.Skip = true;
                     else if (nameField >= 0 && name.Length == 0)
                     {

@@ -203,7 +203,7 @@ namespace VKTools.Core.Schedules
                 CheckNameSplit(schedule, built, findings);
                 CheckEmpty(schedule, built, findings);
                 CheckZero(schedule, built, findings);
-                CheckNumbering(schedule, built, findings);
+                CheckNumbering(schedule, built, schedules, findings);
                 CheckUnits(schedule, findings);
                 CheckFamilyText(schedule, findings);
             }
@@ -248,12 +248,19 @@ namespace VKTools.Core.Schedules
             return kept;
         }
 
-        /// <summary>«К4.1 10» → «К4.1»: имя системы Revit — сокращение и порядковый номер. Несколько систем через запятую — как есть.</summary>
+        /// <summary>
+        /// «К4.1 10» → «К4.1»: имя системы Revit — сокращение и порядковый номер. У прибора систем несколько: «К1.1 2,Т3.1,В1.1 54» → «В1.1, К1.1, Т3.1» —
+        /// порядок и номера у каждого прибора свои, и одинаковые умывальники попадали в отчёт разными строками.
+        /// </summary>
         public static string SystemOfName(string name)
         {
             string text = (name ?? string.Empty).Trim();
+            if (text.IndexOf(',') >= 0)
+            {
+                return string.Join(", ", text.Split(',').Select(SystemOfName).Where(s => s.Length > 0).Distinct(StringComparer.Ordinal).OrderBy(s => s, StringComparer.Ordinal));
+            }
             int space = text.LastIndexOf(' ');
-            if (space <= 0 || text.IndexOf(',') >= 0) return text;
+            if (space <= 0) return text;
             return text.Skip(space + 1).All(char.IsDigit) ? text.Substring(0, space).TrimEnd() : text;
         }
 
@@ -581,7 +588,7 @@ namespace VKTools.Core.Schedules
             return any ? sum : double.NaN;
         }
 
-        private static void CheckNumbering(AuditSchedule schedule, List<Row> rows, List<CheckFinding> findings)
+        private static void CheckNumbering(AuditSchedule schedule, List<Row> rows, IReadOnlyList<AuditSchedule> all, List<CheckFinding> findings)
         {
             int idx = Index(schedule, AuditRole.Position);
             if (idx < 0 || schedule.Fields[idx].Hidden) return;
@@ -613,7 +620,14 @@ namespace VKTools.Core.Schedules
             int max = numbers.Max;
             // Сквозная по тому: первый номер спецификации зависит от предыдущей, начало проверяет CheckVolumes
             bool volume = schedule.Volume.Length > 0;
-            int min = volume ? numbers.Min : 1;
+            string previous = volume || numbers.Min <= 1 ? string.Empty : EndsAt(all, schedule, numbers.Min - 1);
+            if (previous.Length > 0)
+            {
+                findings.Add(new CheckFinding(Numbering, Severity.Info,
+                    $"«{schedule.Name}»: номера {numbers.Min}…{max} продолжают «{previous}» — нумерация сквозная, а том в «Позициях» не задан. "
+                    + "Перед перенумерацией впишите в таблицу «Позиций» строку с «том …», иначе номера начнутся с 1."));
+            }
+            int min = volume || previous.Length > 0 ? numbers.Min : 1;
             var missing = Enumerable.Range(min, max - min + 1).Where(n => !numbers.Contains(n)).ToList();
             if (missing.Count == 0) return;
             findings.Add(new CheckFinding(Numbering, Severity.Warning,
@@ -625,6 +639,18 @@ namespace VKTools.Core.Schedules
                     ? "Похоже, нумерация сквозная по модели, а не по спецификации. Перенумерацию с 1 сделает кнопка «Позиции»; если том нумеруется насквозь — задайте в её таблице «том …»."
                     : "Номера заняты элементами, которых в этой спецификации нет, или освободились после правок. Перенумерацию без дыр сделает кнопка «Позиции».",
             });
+        }
+
+        /// <summary>Имя другой спецификации без тома, номера которой заканчиваются на <paramref name="last"/>; пусто — такой нет.</summary>
+        private static string EndsAt(IReadOnlyList<AuditSchedule> all, AuditSchedule self, int last)
+        {
+            foreach (AuditSchedule s in all)
+            {
+                int idx = Index(s, AuditRole.Position);
+                if (idx < 0 || s.Id == self.Id || s.Volume.Length > 0) continue;
+                if (s.Elements.Select(e => LeadingInt(Value(e, idx)) ?? 0).DefaultIfEmpty(0).Max() == last) return s.Name;
+            }
+            return string.Empty;
         }
 
         /// <summary>Сквозная нумерация тома: диапазоны спецификаций не должны пересекаться (после правок одной номера «наезжают» на другую).</summary>
@@ -718,8 +744,8 @@ namespace VKTools.Core.Schedules
                 $"«{schedule.Name}»: метры записаны по-разному — {string.Join(", ", meters.Select(m => "«" + m.Value + "»"))}")
             {
                 Current = string.Join("; ", meters.Select(m => $"«{m.Value}» — {m.Items.Count} эл. ({string.Join(", ", m.Items.Select(e => e.Type).Distinct().Take(3))})")),
-                Expected = $"одна единица, например «{meters[0].Value}»",
-                Action = "Поправьте «Единицу измерения» в типах выделенных семейств и прогоните «Систему и этаж».",
+                Expected = "одна единица — «м»",
+                Action = "«Марки и поставщики» → галка «Единицы одинаково»: в «Р_Единица измерения» все метры станут «м», семейства менять не нужно.",
             };
             Attach(finding, meters.Skip(1).SelectMany(m => m.Items));
             findings.Add(finding);
@@ -973,7 +999,8 @@ namespace VKTools.Core.Schedules
                 {
                     Current = string.Join("; ", group.Select(e => IsBlank(e.AdskName) ? e.Family + ": " + e.Type : Shorten(e.AdskName, 80)).Distinct().Take(MaxListed)),
                     Expected = "«Р_Наименование», «Р_Количество» и система заполнены",
-                    Action = "Скорее всего, элементы добавили после подготовки. Запустите «Система и этаж», «Запас труб» и «Имена труб» (для труб), затем «Позиции»: строки и номера изменятся.",
+                    Action = "Скорее всего, элементы добавили после подготовки. Запустите «Система и этаж», «Запас труб» и «Имена труб» (для труб), затем «Позиции»: строки и номера изменятся. "
+                        + "Если их в этой спецификации быть не должно (например, сантехника отдельно) — ничего не запускайте.",
                     Category = group.Key.Category,
                     Family = first.Family,
                     Type = first.Type,

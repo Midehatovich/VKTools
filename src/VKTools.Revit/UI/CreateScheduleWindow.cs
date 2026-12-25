@@ -360,7 +360,7 @@ namespace VKTools.Revit.UI
 
         private static void AddPreset(Panel panel, Dictionary<string, RadioButton> map, string group, string key, string text, Action<string> onChecked)
         {
-            var radio = new RadioButton { Content = text, GroupName = group, Margin = new Thickness(0, 0, 12, 4) };
+            var radio = new RadioButton { Content = ReportWindow.Caption(text), GroupName = group, Margin = new Thickness(0, 0, 12, 4) };
             radio.Checked += (s, e) => onChecked(key);
             map[key] = radio;
             panel.Children.Add(radio);
@@ -371,7 +371,7 @@ namespace VKTools.Revit.UI
             var list = new StackPanel();
             foreach ((string key, string label, int count) in items)
             {
-                var box = new CheckBox { Content = $"{label}  — {count.ToString(CultureInfo.CurrentCulture)} эл.", Margin = new Thickness(0, 1, 0, 1) };
+                var box = new CheckBox { Content = ReportWindow.Caption($"{label}  — {count.ToString(CultureInfo.CurrentCulture)} эл."), Margin = new Thickness(0, 1, 0, 1) };
                 box.Checked += (s, e) => onChanged();
                 box.Unchecked += (s, e) => onChanged();
                 map[key] = box;

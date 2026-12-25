@@ -42,7 +42,9 @@ namespace VKTools.Core.Tests
         [InlineData("К4.1 10", "К4.1")]
         [InlineData("К1 2", "К1")]
         [InlineData("В1", "В1")]
-        [InlineData("К1 2,К1 3", "К1 2,К1 3")]
+        [InlineData("К1 2,К1 3", "К1")]
+        [InlineData("К1.1 2,Т3.1,В1.1 54", "В1.1, К1.1, Т3.1")]
+        [InlineData("В1.1 54,Т3.1,К1.1 2", "В1.1, К1.1, Т3.1")]
         public void Система_из_имени(string name, string expected) => Assert.Equal(expected, ScheduleAudit.SystemOfName(name));
 
         private static AuditElement El(long id, string family, string own, string adsk, string mark = "") =>
